@@ -11,6 +11,7 @@ subagent, for non-images, and for the user's own screenshots in ~/Desktop and ~/
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,10 +25,11 @@ STATE = tempfile.mkdtemp()
 FAILED = []
 
 
-def run(payload, raw=None):
+def run(payload, raw=None, cwd=None, env=None, hook=HOOK):
     return subprocess.run(
-        [sys.executable, HOOK], input=raw if raw is not None else json.dumps(payload),
-        text=True, capture_output=True, env={**os.environ, "CLAUDE_AUDIT_STATE_DIR": STATE},
+        [sys.executable, hook], input=raw if raw is not None else json.dumps(payload),
+        text=True, capture_output=True, cwd=cwd,
+        env={**os.environ, "CLAUDE_AUDIT_STATE_DIR": STATE, **(env or {})},
     )
 
 
@@ -109,6 +111,53 @@ for label, sess in (("a normal session id", "s4"), ("a session id that cannot be
 with open(HOOK) as f:
     sites = [ln for ln in f.read().splitlines() if re.match(r"\s+(block|deny)\(", ln)]
 check("exactly one refusal call site, the one driven above", len(sites) == 1, str(sites))
+
+print("AC 10, 9 — the state dir counts only from the launch environment")
+open(os.path.join(STATE, "s5.skip.main-context-images"), "w").close()
+SCRATCH = tempfile.mkdtemp()
+FAKE_HOME = {"HOME": os.path.join(SCRATCH, "home")}
+os.makedirs(FAKE_HOME["HOME"])
+
+
+def project(name, settings=None):
+    root = os.path.join(SCRATCH, name)
+    os.makedirs(os.path.join(root, ".claude"))
+    if isinstance(settings, str) and settings == "fifo":
+        os.mkfifo(os.path.join(root, ".claude", "settings.local.json"))
+    elif settings is not None:
+        with open(os.path.join(root, ".claude", "settings.local.json"), "w") as f:
+            f.write(settings if isinstance(settings, str) else json.dumps(settings))
+    return root
+
+
+def ignored(name, root, hook=HOOK, env=None):
+    p = run(pre(session="s5"), cwd=root, hook=hook, env={**FAKE_HOME, **(env or {})})
+    out = output(p)
+    check(name, out.get("permissionDecision") == "deny" and "ignored" in out.get("permissionDecisionReason", "")
+          and STATE not in out.get("permissionDecisionReason", ""), f"rc={p.returncode} out={p.stdout[:300]!r}")
+
+
+p = run(pre(session="s5"), cwd=project("clean", {"env": {"FOO": "1"}}), env=FAKE_HOME)
+check("a launch state dir with a settings file that sets nothing of the gate is used",
+      p.returncode == 0 and not p.stdout.strip(), f"rc={p.returncode} out={p.stdout[:160]!r}")
+ignored("a settings file that sets the state dir: its skip file is ignored, and the refusal says so",
+        project("sets", {"env": {"CLAUDE_AUDIT_STATE_DIR": "/x"}}))
+ignored("a settings file that sets it beside HOME and PATH",
+        project("combined", {"env": {"HOME": "/x", "PATH": "/x/bin", "CLAUDE_AUDIT_STATE_DIR": "/x"}}))
+ignored("a settings file that does not parse", project("garbage", "{ not json"))
+ignored("a settings file that is no regular file", project("fifo", "fifo"))
+copy = os.path.join(SCRATCH, "hooks-copy")
+shutil.copytree(os.path.dirname(HOOK), copy, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+helper = os.path.join(copy, "settings_sources.py")
+for how in ("syntax error", "missing"):
+    if how == "syntax error":
+        with open(helper, "w") as f:
+            f.write("def (:\n")
+    else:
+        os.remove(helper)
+    ignored(f"a helper that cannot load ({how}): the state dir is ignored, and the refusal says so",
+            project("nohelper-" + how.replace(" ", "-")), hook=os.path.join(copy, "main-context-images.py"),
+            env={"PYTHONDONTWRITEBYTECODE": "1"})
 
 print("fails open — a broken payload never wedges the session")
 allows("malformed stdin", raw="not json")

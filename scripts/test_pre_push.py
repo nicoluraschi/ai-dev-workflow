@@ -118,10 +118,45 @@ class PrePushTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(self.gitleaks_calls()), 2)
 
-    def test_a_deletion_is_skipped(self):
-        r = self.push([f"(delete) {ZERO} refs/heads/old {self.root_sha}"])
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def test_every_deletion_is_refused(self):
+        for remote_ref in ("refs/heads/old", "refs/heads/main", "refs/tags/v1"):
+            r = self.push([f"(delete) {ZERO} {remote_ref} {self.root_sha}"])
+            self.assertEqual(r.returncode, 1, remote_ref)
+            self.assertIn("deletion", r.stderr)
         self.assertEqual(self.gitleaks_calls(), [])
+
+    def test_a_deletion_does_not_hide_a_clean_ref_line(self):
+        c = self.commit("a.txt", "two\n", "second")
+        r = self.push([self.ref(c, self.root_sha), f"(delete) {ZERO} refs/heads/old {self.root_sha}"])
+        self.assertEqual(r.returncode, 1)
+
+    def test_a_non_fast_forward_is_refused_before_any_scan(self):
+        self.git("checkout", "-q", "-b", "side", self.root_sha)
+        side = self.commit("s.txt", "side\n", "side")
+        self.git("checkout", "-q", "main")
+        c = self.commit("a.txt", "two\n", "second")
+        r = self.push([self.ref(c, side)])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("non-fast-forward", r.stderr)
+        self.assertEqual(self.gitleaks_calls(), [])
+
+    def test_a_merge_base_failure_is_refused(self):
+        c = self.commit("a.txt", "two\n", "second")
+        real = shutil.which("git")
+        (self.tools / "git").unlink()
+        self.write(self.tools / "git",
+                   f'#!/bin/sh\n[ "$1" = merge-base ] && exit 128\nexec {real} "$@"\n')
+        (self.tools / "git").chmod(0o755)
+        r = self.push([self.ref(c, self.root_sha)])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("non-fast-forward", r.stderr)
+        self.assertEqual(self.gitleaks_calls(), [])
+
+    def test_a_fast_forward_passes(self):
+        c = self.commit("a.txt", "two\n", "second")
+        d = self.commit("a.txt", "three\n", "third")
+        r = self.push([self.ref(d, c)])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_no_ref_lines_on_stdin_fails(self):
         for text in ("", "\n\n"):
@@ -266,15 +301,16 @@ class PrePushTests(unittest.TestCase):
         self.assertIn("not the approved public-root", r.stderr)
         self.assertIn("not a local commit", r.stderr)
 
-    def test_replacing_an_unrelated_remote_root_that_is_fetched_passes(self):
+    def test_replacing_an_unrelated_remote_root_that_is_fetched_is_refused(self):
         self.git("checkout", "-q", "--orphan", "old")
         self.git("rm", "-rqf", ".")
         old = self.commit("o.txt", "old root\n", "old root")
         self.git("checkout", "-q", "main")
         c = self.commit("a.txt", "two\n", "second")
         r = self.push([self.ref(c, old)])
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.gitleaks_calls(), [f"git --log-opts={old}..{c} --redact"])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("non-fast-forward", r.stderr)
+        self.assertEqual(self.gitleaks_calls(), [])
 
     def test_a_malformed_ref_line_fails(self):
         self.assertEqual(self.push(["only three fields here"]).returncode, 1)

@@ -60,6 +60,9 @@ The standard layer (the reference repos implement it):
   needs it)
 - `.claude/rules/` — path-scoped rules (`backend.md`, `frontend.md`)
 - `.claude/skills/frontend-iteration/` — for repos with a frontend
+- `.claude/skills/verify/` — for repos with something to run: how to boot, drive and inspect the
+  app, which `verify-change` reads (template:
+  `~/.claude/skills/verify-change/references/repo-verify-template.md`)
 - local hooks + CI that actually run lint, format, secret scanning, SAST and the suite
 
 Treat the reference as the target shape, not as content to copy. Another repo's architecture

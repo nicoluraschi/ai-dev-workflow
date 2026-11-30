@@ -22,7 +22,7 @@ import sys
 from datetime import datetime, timezone
 
 GATES = ("1s", "1b", "2s", "2d-data", "2d-perf", "2b", "5s", "5-data", "5-migration",
-         "5-perf", "5-obs", "5-ui", "5q", "6-review", "6b", "trivial-check")
+         "5-perf", "5-obs", "5-ui", "5-verify", "5q", "6-review", "6b", "trivial-check")
 LANES = ("workflow", "light", "trivial")
 TIERS = ("routine", "B", "A")
 SOURCES = ("claude", "codex", "import")

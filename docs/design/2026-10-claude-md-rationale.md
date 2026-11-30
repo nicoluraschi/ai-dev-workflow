@@ -30,7 +30,7 @@ code-review 133, ui-review 124, trivial-lane-check 119, feature-workflow 94, sys
 | Review discipline | Docs outside the repo drift within a day. Frontend PRs get a **What to check** section so their review is strict. |
 | Model choice | Opus uses the most tokens per task: on 2026-10-17 every main session ran on Opus, one-line fixes included, and 88 general-purpose subagents ran on Opus in two days. |
 | Communication | Mechanics questions don't block: I took the recommendation on 13 of 14. |
-| Output budget | Generated text is read by me and re-read as context. Rationale in `2026-09-output-budget.md`. |
+| Output budget | Generated text is read by me and re-read as context. Rationale in `2026-09-output-budget.md`. Long reads go to an Artifact: on 2026-11-18 I found long terminal messages tiring to read, and a page has a readable line length and real headings. |
 
 ## Dropped as duplicates (where the text lives)
 

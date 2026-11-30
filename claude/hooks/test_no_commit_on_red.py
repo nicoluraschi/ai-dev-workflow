@@ -12,6 +12,7 @@ RSpec load-error line, which says "0 failures" and is red anyway.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,6 +115,70 @@ def check(name, cond, detail=""):
     results.append((name, cond))
     print(("  PASS  " if cond else "  FAIL  ") + name
           + (("  -- " + detail) if detail and not cond else ""))
+
+
+def project(td, name, settings=None, fname="settings.local.json"):
+    """A scratch project dir (with a `sub/deep` below it), its `.claude/<fname>` holding `settings`."""
+    root = os.path.join(td, name)
+    os.makedirs(os.path.join(root, "sub", "deep"))
+    if settings is not None:
+        os.makedirs(os.path.join(root, ".claude"))
+        with open(os.path.join(root, ".claude", fname), "w") as f:
+            f.write(settings if isinstance(settings, str) else json.dumps(settings))
+    return root
+
+
+def settings_sourced_cases(td, t):
+    """Spec AC 10 and 9: CLAUDE_RED_SUITE_SKIP counts only from the launch environment."""
+    skip = {"CLAUDE_RED_SUITE_SKIP": "1"}
+    red = t("g1", [("bundle exec rspec", RSPEC_RED, False)])
+
+    def commit(cwd):
+        data = pre("git commit -m 'x'", red)
+        data["cwd"] = cwd
+        return run(data, env=skip)
+
+    p = commit(project(td, "p-launch", {"env": {"FOO": "1"}}))
+    check("62. a launch skip with a settings file that sets nothing of the gate still releases",
+          p.returncode == 0, f"rc={p.returncode} :: {p.stderr[:160]}")
+    for n, name, settings, fname in (
+            ("63", "p-local", {"env": {"CLAUDE_RED_SUITE_SKIP": "1"}}, "settings.local.json"),
+            ("64", "p-proj", {"env": {"CLAUDE_RED_SUITE_SKIP": "1"}}, "settings.json"),
+            ("65", "p-combined", {"env": {"HOME": "/x", "PATH": "/x/bin", "CLAUDE_RED_SUITE_SKIP": "1"}},
+             "settings.local.json"),
+            ("66", "p-garbage", "{ not json", "settings.local.json")):
+        p = commit(project(td, name, settings, fname))
+        check(f"{n}. {name}: a skip a settings file sets (or could have) does not release, and the "
+              "block says so", p.returncode == 2 and "settings file" in p.stderr and "ignored" in p.stderr,
+              f"rc={p.returncode} :: {p.stderr[:300]}")
+    root = project(td, "p-sub", {"env": {"CLAUDE_RED_SUITE_SKIP": "1"}})
+    p = commit(os.path.join(root, "sub", "deep"))
+    check("67. a settings file in a non-git project root is found from a subdirectory",
+          p.returncode == 2, f"rc={p.returncode}")
+    root = project(td, "p-fifo")
+    os.makedirs(os.path.join(root, ".claude"))
+    os.mkfifo(os.path.join(root, ".claude", "settings.local.json"))
+    p = commit(root)
+    check("68. a settings file that is no regular file does not release", p.returncode == 2,
+          f"rc={p.returncode}")
+
+    copy = os.path.join(td, "hooks-copy")
+    shutil.copytree(os.path.dirname(HOOK), copy, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+    hook = os.path.join(copy, "no-commit-on-red.py")
+    path = os.path.join(copy, "settings_sources.py")
+    for how in ("syntax error", "missing"):
+        if how == "syntax error":
+            with open(path, "w") as f:
+                f.write("def (:\n")
+        else:
+            os.remove(path)
+        data = pre("git commit -m 'x'", red)
+        data["cwd"] = project(td, "p-" + how.replace(" ", "-"))
+        e = dict(os.environ, **skip, PYTHONDONTWRITEBYTECODE="1")
+        p = subprocess.run([sys.executable, hook], input=json.dumps(data), capture_output=True,
+                           text=True, timeout=15, env=e)
+        check(f"69. a helper that cannot load ({how}) means the skip is ignored, and the block says so",
+              p.returncode == 2 and "ignored" in p.stderr, f"rc={p.returncode} :: {p.stderr[:300]}")
 
 
 def main():
@@ -404,6 +469,8 @@ def main():
         check("20. the block names the failing run and how to proceed",
               "rspec" in msg and ("1 failure" in msg or "failure" in msg)
               and "CLAUDE_RED_SUITE_SKIP" in msg, msg[:240])
+
+        settings_sourced_cases(td, t)
 
     print()
     failed = [n for n, ok in results if not ok]

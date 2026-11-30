@@ -395,6 +395,12 @@ Standard <stack> conventions.
 work, `data-integrity` for schema and model changes. Say why it matters *here*, not in general.>
 ```
 
+### 8b. `.claude/skills/verify/SKILL.md` — every project with something to run
+Start from `~/.claude/skills/verify-change/references/repo-verify-template.md` and fill in the boot
+command, port, health check and one drive command per surface from Step 0's stack; leave what
+cannot be known yet as an explicit `<TODO>`. `verify-change` reads it before every PR with an
+observable change. Skip it only for a repo with nothing to run (a docs or config repo) and say so.
+
 ### 9. `.gitignore`
 Add, creating the file if absent:
 - `logs/` — agent and hook runtime output, not a project artifact.
@@ -412,7 +418,8 @@ covers it. Worktrees need none either: they live outside the repo at `~/worktree
   cause. Say which case this repo is in.
 - Give the human a **confirm checklist**: the pre-filled commands, the test framework and coverage
   minimum, the repo layout, the mission/purpose, the `codex_reviewer` answer,
-  the optional docs created or skipped, and each per-area rule. **Explicitly flag every
+  the optional docs created or skipped, each per-area rule, and the `verify` recipe's boot and
+  drive commands. **Explicitly flag every
   value pre-filled from a stack default** so it can be corrected.
 - Do NOT treat any pre-filled command as final — they are starting points the human confirms.
 - Deliver it as one PR from the worktree, shaped like any other (global *PR descriptions*).

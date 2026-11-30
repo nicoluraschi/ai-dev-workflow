@@ -10,7 +10,7 @@ roots stay hard-coded and the test patches the module.
 Case 13 is the one that justifies the whole design: writes made by sed, a heredoc and inline
 python must each be caught, and the hook contains no pattern for any of them.
 """
-import importlib.util, io, json, os, re, subprocess, sys, tempfile, time
+import importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uncommitted-on-main.py")
 results = []
@@ -149,6 +149,85 @@ def config_root_cases(td):
 
 def sd(td, n):
     d = os.path.join(td, "state", n); os.makedirs(d); return d
+
+
+def settings_sourced_cases(td):
+    """Spec AC 10 and 9: CLAUDE_MAIN_DIRTY_SKIP and CLAUDE_AUDIT_STATE_DIR count only from the launch
+    environment. The scratch project dir is a non-git ancestor of the repo, so a settings file there
+    is found from the repo's cwd without making the repo dirty."""
+    pdir = os.path.join(td, "SettingsProjects"); os.makedirs(pdir)
+    roots = (pdir,)
+    r = repo(pdir, "dirty")
+    open(os.path.join(r, "app/thing.py"), "w").write("x = 1\n")
+    local = os.path.join(pdir, ".claude", "settings.local.json")
+    os.makedirs(os.path.dirname(local))
+
+    def put(settings):
+        if os.path.lexists(local):
+            os.remove(local)
+        if settings is not None:
+            with open(local, "w") as f:
+                f.write(settings if isinstance(settings, str) else json.dumps(settings))
+
+    skip = {"CLAUDE_MAIN_DIRTY_SKIP": "1"}
+    put({"env": {"FOO": "1"}})
+    c, e = run(roots, r, sd(td, "s1"), env_extra=skip)
+    check("S1. a launch skip with a settings file that sets nothing of the gate still silences it",
+          c == 0, f"code={c} err={e[:160]}")
+    for label, settings in (("sets it", {"env": {"CLAUDE_MAIN_DIRTY_SKIP": "1"}}),
+                            ("sets it beside HOME and PATH", {"env": {"HOME": "/x", "PATH": "/x/bin",
+                                                                      "CLAUDE_MAIN_DIRTY_SKIP": "1"}}),
+                            ("does not parse", "{ not json")):
+        put(settings)
+        c, e = run(roots, r, sd(td, "s2"), env_extra=skip)
+        check(f"S2. a settings file that {label}: the skip is ignored and the block says so",
+              c == 2 and "settings file" in e and "ignored" in e, f"code={c} err={e[:300]}")
+        shutil.rmtree(os.path.join(td, "state", "s2"))
+    put(None)
+    os.mkfifo(local)
+    c, e = run(roots, r, sd(td, "s3"), env_extra=skip)
+    check("S3. a settings file that is no regular file does not let the skip silence it", c == 2,
+          f"code={c} err={e[:160]}")
+
+    # a settings-sourced state dir falls back to the default dir, so a planted skip file there is
+    # never read and the block counter does not land there either
+    put({"env": {"CLAUDE_AUDIT_STATE_DIR": "set-below"}})
+    attack = sd(td, "attack")
+    open(os.path.join(attack, "s1.skip.uncommitted-on-main"), "w").close()
+    home = os.path.join(td, "fake-home"); os.makedirs(home)
+    saved = os.environ.get("HOME")
+    os.environ["HOME"] = home
+    try:
+        c, e = run(roots, r, attack)
+    finally:
+        os.environ["HOME"] = saved
+    check("S4. a settings-sourced state dir is not used: its planted skip file does not silence",
+          c == 2 and "ignored" in e, f"code={c} err={e[:300]}")
+    check("S4b. and the default dir took the block counter, not the attacker's",
+          os.listdir(attack) == ["s1.skip.uncommitted-on-main"]
+          and os.path.isdir(os.path.join(home, ".claude", ".audit-state")),
+          f"{os.listdir(attack)} {os.listdir(home)}")
+
+    put(None)
+    copy = os.path.join(td, "hooks-copy", "hooks")
+    shutil.copytree(os.path.dirname(HOOK), copy, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+    home2 = os.path.join(td, "home-copy")
+    repo2 = repo(os.path.join(home2, "Projects"), "dirty")
+    open(os.path.join(repo2, "app/thing.py"), "w").write("x = 1\n")
+    path = os.path.join(copy, "settings_sources.py")
+    for how in ("syntax error", "missing"):
+        if how == "syntax error":
+            open(path, "w").write("def (:\n")
+        else:
+            os.remove(path)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=home2, PYTHONDONTWRITEBYTECODE="1", **skip)
+        env.pop("CLAUDE_AUDIT_STATE_DIR", None)
+        p = subprocess.run([sys.executable, os.path.join(copy, "uncommitted-on-main.py")], cwd=repo2, env=env,
+                           capture_output=True, text=True, timeout=30,
+                           input=json.dumps({"hook_event_name": "Stop", "session_id": "sx", "cwd": repo2}))
+        check(f"S5. a helper that cannot load ({how}): the skip is ignored, and the block says so",
+              p.returncode == 2 and "ignored" in p.stderr, f"code={p.returncode} err={p.stderr[:300]}")
 
 
 def main():
@@ -369,6 +448,14 @@ def main():
 
     with tempfile.TemporaryDirectory() as td:
         config_root_cases(td)
+        # A settings problem sends the state dir back to the default one: keep that under a temp HOME.
+        saved_home = os.environ.get("HOME")
+        os.environ["HOME"] = os.path.join(td, "home-sourced")
+        os.makedirs(os.environ["HOME"])
+        try:
+            settings_sourced_cases(td)
+        finally:
+            os.environ["HOME"] = saved_home
 
     print()
     failed = [n for n, ok in results if not ok]

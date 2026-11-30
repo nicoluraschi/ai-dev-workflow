@@ -14,7 +14,7 @@ A worktree is STALE when its PR is merged or closed, or when it has no PR and no
 than STALE_DAYS days. A stale worktree whose
 removal could lose work says "check before removing" and why: uncommitted files, a status git
 could not read, or commits not on GitHub (HEAD is not its PR's last head, or, with no PR, HEAD
-is on no remote branch). Nothing is removed here: deleting is /ship's job, or the human's.
+is on no remote branch). Nothing is removed here: deleting is /land's job, or the human's.
 
 A gh failure for one repo leaves that repo's worktrees at "pr ?" and never STALE, since an open
 PR may be hiding there. The rest of the report still prints.

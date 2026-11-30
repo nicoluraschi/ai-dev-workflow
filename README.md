@@ -68,7 +68,7 @@ Then, by hand:
 | 🧠 **Main session** | Claude Code on `opus[1m]`, effort `medium` (`feature-workflow` and `security-audit` pin `high`), auto permission mode, `ruby-lsp` plugin |
 | 🤖 **Agents** | `implementer` (Sonnet): phase 4 of `feature-workflow` · `qa` (Opus): black-box verification, only on a yes · `ui-reviewer` (Sonnet): takes screenshots and runs `ui-review`, returns text, so images never enter the main session · `jira-reader` / `jira-writer` (Haiku): every Atlassian call of `jira-backlog`, one line back per ticket or write; the reader holds no write tool, the writer never reads ticket text |
 | 🥊 **Auditor** | Codex CLI, `gpt-5.6-sol`, reasoning `high`, read-only sandbox, invoked only through `codex-audit` |
-| ⌨️ **Commands** | `/qa` (launch QA) · `/ship` (squash-merge, clean up branch and worktree) · `/inflight` (open PRs and worktrees, stale ones marked) · `/config-audit` |
+| ⌨️ **Commands** | `/qa` (launch QA) · `/land` (squash-merge, clean up branch and worktree; not the built-in `/ship`, which never merges) · `/inflight` (open PRs and worktrees, stale ones marked) · `/config-audit` |
 | 🧩 **Skills** | 19 here (3 of them from upstream) + 5 borrowed ([list](#-skills)) |
 | 🛡️ **Hooks** | 16 scripts ([list](#️-hooks--the-guarantees)) |
 | 🔌 **MCP** | `chrome-devtools` tracked here, pinned to an exact version; `atlassian` (used by `jira-reader`/`jira-writer`) and `sentry` configured locally, not tracked |
@@ -129,6 +129,7 @@ Measurements behind these rules: [`docs/design/2026-09-feature-workflow-rational
 | **Workflow** | | |
 | `feature-workflow` | 🔁 Tier A/B | Spec-driven lifecycle with human checkpoints and the Codex gates |
 | `trivial-lane-check` | 🔁 after trivial/light work | Real suite output, coverage on changed lines, `ui-review` for UI, scope check; says "this was never trivial" when needed |
+| `verify-change` | 🔁 light lane and phase 5, when a criterion is observable | Drives the running app with the repo's own `verify` recipe (at most 3 criteria, local only, UI inside the `ui-reviewer` launch); offers to draft a recipe when a repo has none |
 | `verification-before-completion` | 🔁 before any "done" | Runs the real commands and shows output before a claim (from [obra/superpowers](https://github.com/obra/superpowers), MIT) |
 | **Gates** | | |
 | `security-audit` | 🔁 spec/design · ⛔ auth, session, payment, secrets, routes… | SPEC threat model, DESIGN trust boundaries, IMPL code audit; FULL/NARROW triage; runs in a fresh fork that sees only its args |
@@ -174,9 +175,10 @@ A `.md` file is context the agent *tries* to follow; a hook is a guarantee. All 
 | `uncommitted-on-main.py` | Stop | Refuses to end a turn with uncommitted non-`docs/` changes on `main`; catches Bash edits |
 | `no-commit-on-red.py` | before Bash | Refuses `git commit` while the last test run was red |
 | `suite-form-guard.py` | before Bash | Where pre-push queues a suite via `suite-queue`: denies a full run outside the lefthook form, and a push with the hook disabled (also in a public checkout) |
-| `public-text-guard.py` | before Bash, Edit/Write | In a public checkout: scans the text of every `gh` write for private terms and denies forms it cannot resolve; everywhere: denies writes to `~/.config/ai-workflow/` |
-| `gate-state-guard.py` | before Bash, Edit/Write | Denies agent writes to the gate state dir, the scanner pointer and the extra scanner; a speed bump against drift, not a boundary |
-| `audit-guard.py` | after edits + Stop | Tracks which audits a change owes; ⛔ on path signals, 💬 on content heuristics |
+| `public-text-guard.py` | before Bash, Edit/Write, MCP calls | In a public checkout: scans the text of every `gh` write for private terms and denies forms it cannot resolve; everywhere: denies writes to `~/.config/ai-workflow/` and to a public checkout's git plumbing (git dir config/hooks/info/worktrees, gitfile, guard scripts, `lefthook*`, workflows, `git config` writes) |
+| `gate-state-guard.py` | before Bash, Edit/Write, MCP calls | Denies agent writes to the gate state dir, the scanner pointer, the extra scanner, settings files (`settings.local.json`; `settings.json` when the result holds `hooks`, `disableAllHooks`, `env` or `enabledPlugins`), the files behind the `~/.claude` links, `~/.claude/plugins/`, `~/.claude` and `~/.claude/skills` themselves (and any new skill entry), session transcripts under `~/.claude/projects/` (memory files excepted for Edit/MCP), the global git config (`~/.gitconfig`, `~/.config/git/config`, `git config --global\|--system` writes), and a nested `claude` started without hooks (`--settings`, `--bare`, `HOME=`, `plugin install`, ...); a speed bump against drift, not a boundary |
+| `settings-guard.py` | ConfigChange + Stop | Blocks a project or local settings change holding a risky key and a user change that alters the shipped `hooks`, `env` or `enabledPlugins`; at Stop names risky or unreadable settings files |
+| `audit-guard.py` | after edits + Stop | Tracks which audits a change owes; ⛔ on path signals, 💬 on content heuristics. Gate env vars (`CLAUDE_*_SKIP`, state dir) count only from the launch environment, never from a settings file |
 | `gh-pr-create-review-reminder.py` | before Bash | Before a PR opens, checks the tier's review ran |
 | `jira-backlog-reminder.py` | prompt submit + before Bash | In a repo with a `Jira:` line: hands `jira-backlog` a ticket named in a prompt, a `gh pr create` and a `ship` |
 | `qa-agent-confirm.py` | before Agent | Turns every `qa` launch into a permission prompt |
@@ -238,7 +240,7 @@ It holds calibration, artifact locations, doc languages, which gates run, and `c
 | `codex/bin/codex-audit` | `~/.local/bin/` | Single entry point for every Codex gate (+ tests) |
 | `codex/reviewer-contract.md`, `codex/prompts/`, `codex/lib/` | read in place | Severity scale and format, one prompt per gate, profile resolution |
 | `claude/skills/usage-audit/scripts/gate_log.py` | `~/.local/bin/gate-log` | Records each gate run to `~/.claude/gate-log.jsonl` |
-| `git/bin/suite-queue`, `git/bin/ship`, `git/bin/inflight` | `~/.local/bin/` | Pre-push suite serializer; the scripts behind `/ship` and `/inflight` (+ tests) |
+| `git/bin/suite-queue`, `git/bin/ship`, `git/bin/inflight` | `~/.local/bin/` | Pre-push suite serializer; the scripts behind `/land` and `/inflight` (+ tests) |
 | `git/ignore` | `~/.config/git/ignore` | Global gitignore (`.zed/`, `.ruby-lsp/`, Claude local settings) |
 | `scripts/test-all`, `scripts/install-smoke`, `scripts/check-links` | run in place | Every test suite (found by glob); `install.sh` into a temporary `$HOME` with and without an overlay; relative-link check. CI runs all three |
 | `scripts/privacy-check`, `scripts/pre-push` | run in place | Generic privacy patterns (home paths, emails, Jira hosts, links to other repos) over files, stdin or a commit range; the pre-push guard that adds gitleaks and the private checks (a denylist in `~/.config/ai-workflow/privacy-denylist`, and an extra scanner whose absolute path is the one line of `~/.config/ai-workflow/extra-scanner`, a regular file; missing or malformed fails closed) |

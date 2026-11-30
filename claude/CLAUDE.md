@@ -153,6 +153,9 @@ acceptance criteria.
 Clean gate: 1 line. Each finding ≤40 words: location, problem, fix. Spec §4:
 `<gate>: <verdict> — <n> accepted, <n> rejected, <n> human`. Only 🔴 Critical/BLOCKER evidence
 overruns. Report failures, not passes; real suite output stays.
+Long reads (a plan, approval brief, spec or review over ~300 words): publish a private Artifact,
+rendered from the repo file when one exists; the terminal gets a 2–3 line summary and the link.
+I still answer and approve in the terminal.
 
 ## Non-negotiables
 Flag every new dependency first. No scope beyond the plan. Never invent APIs, config keys or

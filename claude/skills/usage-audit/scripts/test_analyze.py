@@ -1660,6 +1660,13 @@ def main():
               by_key.get(("trivial-check", "trivial"), {}).get("runs") == 1)
         check("40e. an unreadable or invalid line is counted, the rest reported",
               bad == 2, f"bad={bad}")
+        vlog = os.path.join(td, "gate-log-verify.jsonl")
+        w(vlog, [grec(gate="5-verify", lane="light", found=tri(m=1), accepted=tri(m=1)),
+                 grec(gate="5-ui", lane="light")])
+        vrows, vbad = analyze.gate_scorecard(vlog, days=30)
+        check("40e2. a 5-verify record is reported as its own row, after 5-ui",
+              vbad == 0 and [(r["gate"], r["runs"]) for r in vrows] == [("5-ui", 1), ("5-verify", 1)],
+              str([(r["gate"], r["runs"]) for r in vrows]))
         rows_all, _ = analyze.gate_scorecard(glog, days=None)
         five = {(r["gate"], r["lane"]): r for r in rows_all}[("5s", "workflow")]
         check("40f. without --days the old record counts too",

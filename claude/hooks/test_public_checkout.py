@@ -150,7 +150,8 @@ class SharedParsingTests(unittest.TestCase):
     def test_cd_targets_that_cannot(self):
         for head, args in (("cd", ["$D"]), ("cd", ["`pwd`"]), ("cd", ["-"]), ("cd", ["~bob"]),
                            ("pushd", []), ("pushd", ["+1"]), ("pushd", ["-1"]), ("pushd", ["+0"]),
-                           ("popd", []), ("popd", ["+1"])):
+                           ("popd", []), ("popd", ["+1"]),
+                           ("cd", ["sub", ".claude"]), ("pushd", ["old", "new"]), ("cd", ["-P", "a", "b"])):  # zsh `cd OLD NEW`
             self.assertIsNone(pcx.cd_target(head, args), (head, args))
 
     def test_unquoted_newlines_become_separators_and_quoted_ones_do_not(self):

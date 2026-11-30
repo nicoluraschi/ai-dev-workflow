@@ -376,6 +376,14 @@ def main():
         check("1e. a routine record carries no trigger",
               lines and "trigger" not in json.loads(lines[0]), lines[0] if lines else "")
 
+        log = os.path.join(td, "ac1-verify.jsonl")
+        r = run_cli(args_with(gate="5-verify", lane="light", tier="routine", trigger=False),
+                    repo, log)
+        lines = read_lines(log)
+        check("1f. 5-verify is a valid gate",
+              r.returncode == 0 and len(lines) == 1
+              and json.loads(lines[0]).get("gate") == "5-verify", f"rc={r.returncode} {r.stderr}")
+
         # AC2: each bad call exits non-zero, names the field, and leaves the log alone.
         log = os.path.join(td, "ac2.jsonl")
         with open(log, "w") as fh:

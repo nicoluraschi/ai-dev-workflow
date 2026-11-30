@@ -237,7 +237,7 @@ by `gate-log` (`scripts/gate_log.py`) and read by `analyze.py` into `.gates`. Sp
 | `lane` | `workflow` \| `light` \| `trivial` |
 | `tier` | `routine` \| `B` \| `A`; `null` only on `codex`/`import` records (a `codex` record has one when `codex-audit` got `--tier`) |
 | `trigger` | the feature-workflow clause quoted to name a Tier A/B, one line, ≤300 chars. Required on new A/B records, absent on routine and tierless ones; records before it existed lack it |
-| `gate` | `1s 1b 2s 2d-data 2d-perf 2b 5s 5-data 5-migration 5-perf 5-obs 5-ui 5q 6-review 6b trivial-check` |
+| `gate` | `1s 1b 2s 2d-data 2d-perf 2b 5s 5-data 5-migration 5-perf 5-obs 5-ui 5-verify 5q 6-review 6b trivial-check` |
 | `pr` | delivery-table index; present only when given |
 | `thread` | Codex thread id from the ledger; `codex`/`import` records only. Rounds 1 and 2 share it, a `--rerun` gets a new one |
 | `found`, `accepted` | `{blocker, major, minor}` counts. On Codex records `accepted.minor` is always `null` (minors are batch-triaged), and `accepted.blocker`/`major` are `null` when the ledger has findings but no response table (`responded=0`: a 6b whose triage was not recorded, or a round 2 that never ran). A `claude` record never carries `null` |

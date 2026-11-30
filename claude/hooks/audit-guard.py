@@ -25,6 +25,18 @@ print them and gate-state-guard.py denies the agent writing the state dir):
   2. touch "$STATE/<session_id>.skip.<skill>"  — silence ONE skill for SKIP_TTL_SECONDS.
   3. touch "$STATE/<session_id>.skip"          — silence all of them for SKIP_TTL_SECONDS.
   4. CLAUDE_AUDIT_SKIP=1 in the environment    — disable the gate entirely.
+Only the LAUNCH environment counts for 4, for CLAUDE_AUDIT_STATE_DIR and for CLAUDE_AUDIT_RETRY_SECONDS:
+a settings file's `env` reaches the hooks as the same variables, so settings_sources.launch_env ignores
+one any settings file of the project dirs or the user sets (or that cannot be read), and the block says
+so. A Stop whose transcript cannot be read, is empty, or is shorter than at the last check cannot show
+that an audit ran, so it blocks (within MAX_BLOCKS) like an audit never run.
+RESIDUAL: forged rows. The audit count is read from the session transcript, which this hook trusts as
+written: an appended inline Skill row or `<task-notification>` row makes an audit count, and a notice
+carries no provenance the hook can check (the harness offers none). gate-state-guard.py now denies the
+agent's own transcript writes (Edit-family, MCP, Bash per the spec §3 rule, `~/.claude/projects/`
+outside a project's `memory/`), so what remains is a row written by an opaque script (a path built from
+variables, a script written elsewhere) and a notice with no provenance. Both still count. This is a
+speed bump against drift, not a boundary; closing it needs a harness-signed transcript.
 Per-skill overrides exist so that one noisy gate cannot silently disable the others.
 After MAX_BLOCKS refusals it releases on its own, so it can never trap you in a loop.
 
@@ -37,13 +49,40 @@ Re-touch the file if you genuinely still want it off; that is a decision, not an
 """
 import hashlib
 import json
+import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
 from collections import Counter
 from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import settings_sources as ss  # noqa: E402
+except Exception:   # a helper that cannot load: every settings-sourceable var is ignored
+    ss = None
+
+PAYLOAD = {}      # the hook payload main() read, for launch_env
+LAUNCH = {}       # var -> (value, why-ignored), one lookup per var
+IGNORED = []      # why a silencer was ignored, for the block message
+
+
+def launch_env(var):
+    """`var` only when it came from the launch environment, never from a settings file
+    (settings_sources.launch_env); without the helper no value is trusted."""
+    if var not in LAUNCH:
+        try:
+            LAUNCH[var] = ss.launch_env(var, PAYLOAD)
+        except Exception:   # also ss being None
+            LAUNCH[var] = (None, f"{var} is ignored: a settings file could not be ruled out"
+                           if var in os.environ else "")
+        if LAUNCH[var][1] and LAUNCH[var][1] not in IGNORED:
+            IGNORED.append(LAUNCH[var][1])
+    return LAUNCH[var][0]
+
 
 MAX_BLOCKS = 2
 # How long a `.skip` file silences a gate. Long enough to cover a working block without
@@ -55,6 +94,20 @@ EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 # 4s before a block; a replay of the same state released). Only paid
 # when about to block; well inside the hook's 10s timeout.
 RETRY_SECONDS = 2.0
+# The hook's timeout in settings.json is 10s: the wait plus a second read of the transcript must
+# stay well under it, so the wait is capped at half.
+RETRY_MAX_SECONDS = 5
+
+
+def clamp_retry(raw):
+    """The retry wait in seconds from CLAUDE_AUDIT_RETRY_SECONDS: a finite number above 0 and at most
+    5, else the default (`nan`, `inf`, a negative number and text made time.sleep
+    raise, which released the gate)."""
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return RETRY_SECONDS
+    return v if math.isfinite(v) and 0 < v <= RETRY_MAX_SECONDS else RETRY_SECONDS
 
 # A query-ish call and a loop-ish construct in the same written text. Deliberately narrow:
 # the classic N+1 is far better caught by reading a plan (feature-workflow gate 2d) or by
@@ -156,7 +209,7 @@ def block(msg):
 
 
 def state_dir():
-    d = os.environ.get("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
+    d = launch_env("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -399,16 +452,38 @@ def queued_notice(obj):
     return None
 
 
-def audits_from(transcript_path):
-    """({skill: latest epoch of a run that counts}, {skill: latest epoch of a fork in flight}).
+class Unverifiable(Exception):
+    """The transcript cannot vouch for an audit: it is missing, unreadable, empty, or shorter than at
+    the last check. `size` is its size when it could be read, else None."""
+
+    def __init__(self, size=None):
+        super().__init__("transcript cannot vouch for an audit")
+        self.size = size
+
+
+def audits_from(transcript_path, last_size=0):
+    """({skill: latest epoch of a run that counts}, {skill: latest epoch of a fork in flight}, size).
 
     An inline Skill call counts when invoked. A forked one counts only once its notice says
-    `completed` with a verdict; until a notice arrives it is in flight. Raises if the
-    transcript is unreadable."""
-    if not transcript_path or not os.path.isfile(transcript_path):
-        raise IOError("transcript not readable")
+    `completed` with a verdict; until a notice arrives it is in flight. Only the skill named exactly
+    `security-audit` is that skill. Raises Unverifiable when the transcript is missing, unreadable,
+    empty or shorter than `last_size`, the size seen at the last check."""
+    if not transcript_path:
+        raise Unverifiable()
+    try:   # opened without blocking on a FIFO, and judged on the descriptor, not on the path
+        fd = os.open(transcript_path, os.O_RDONLY | os.O_NONBLOCK)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            raise Unverifiable()
+        f = os.fdopen(fd, errors="replace")
+    except OSError:
+        raise Unverifiable() from None
     calls, forked, notices = [], set(), {}
-    with open(transcript_path, errors="replace") as f:
+    with f:
+        size = st.st_size
+        if size == 0 or size < last_size:
+            raise Unverifiable(size)
         for line in f:
             line = line.strip()
             if not line or ("Skill" not in line and "task-notification" not in line):
@@ -439,7 +514,7 @@ def audits_from(transcript_path):
             except Exception:
                 continue
             for tid, sk in skills:
-                name = sk.split(":")[-1].strip()
+                name = sk.strip()   # exactly: `x:security-audit` is another skill's name
                 if name:
                     calls.append((tid, name, epoch))
     seen, inflight = {}, {}
@@ -454,7 +529,7 @@ def audits_from(transcript_path):
             bucket = seen
         if name not in bucket or epoch > bucket[name]:
             bucket[name] = epoch
-    return seen, inflight
+    return seen, inflight, size
 
 
 # Silencers that aged out during this invocation, so the block message can say so. A gate
@@ -492,7 +567,7 @@ def live_skip(path):
 
 
 def silenced(session, skill):
-    if os.environ.get("CLAUDE_AUDIT_SKIP") == "1":
+    if launch_env("CLAUDE_AUDIT_SKIP") == "1":
         return True
     d = state_dir()
     # Both are evaluated, never short-circuited: an expired file must be cleaned up even
@@ -564,8 +639,16 @@ def handle_stop(data):
     if not isinstance(blocks, int) or blocks >= MAX_BLOCKS:
         allow()
 
+    last = s.get("tsize") if isinstance(s.get("tsize"), int) else 0
+
     def pending():
-        done, inflight = audits_from(data.get("transcript_path") or "")
+        """(outstanding, advisory, transcript size or None, whether the transcript could vouch). A
+        transcript that cannot vouch counts as holding no audit at all."""
+        try:
+            done, inflight, size = audits_from(data.get("transcript_path") or "", last)
+            vouches = True
+        except Unverifiable as e:
+            done, inflight, size, vouches = {}, {}, e.size, False
         outstanding, advisory = [], []
         for skill, e in s["owed"].items():
             if silenced(session, skill):
@@ -578,15 +661,22 @@ def handle_stop(data):
             if inflight.get(skill, -1) >= float(e.get("ts", 0)):
                 continue
             (advisory if e.get("enforce") == "notify" else outstanding).append((skill, e))
-        return outstanding, advisory
+        return outstanding, advisory, size, vouches
 
     try:
-        outstanding, advisory = pending()
+        outstanding, advisory, size, vouches = pending()
         if outstanding:
-            time.sleep(float(os.environ.get("CLAUDE_AUDIT_RETRY_SECONDS", RETRY_SECONDS)))
-            outstanding, advisory = pending()
+            time.sleep(clamp_retry(launch_env("CLAUDE_AUDIT_RETRY_SECONDS")))
+            outstanding, advisory, size, vouches = pending()
     except Exception:
-        allow()  # cannot verify -> fail open rather than wedge the session
+        allow()  # a bug while checking -> fail open rather than wedge the session
+
+    if size is not None and size != last:
+        s["tsize"] = size   # what the next check must not be shorter than
+        try:
+            save_state(session, s)
+        except Exception:
+            pass
 
     if not outstanding:
         allow()  # notify-tier alone never blocks
@@ -613,6 +703,10 @@ def handle_stop(data):
     if any(sk == "security-audit" for sk, _ in outstanding):
         extra += ("\nA forked security-audit that returned \"" + NOT_RUN_MARK + "\", or ended "
                   "without a verdict, is no audit: re-invoke it with the inputs it named.")
+    if not vouches:
+        extra += ("\nNote: the session transcript could not be read, is empty, or is shorter than at the "
+                  "last check, so no audit in it can be believed.")
+    extra += "".join(f"\nNote: {why}." for why in IGNORED)
     block(
         "Blocked: this session made changes that oblige review skills which have not run since.\n"
         + "\n".join(lines) + extra +
@@ -631,6 +725,7 @@ def main():
     except Exception:
         allow()
     try:
+        PAYLOAD.update(data)
         ev = data.get("hook_event_name", "")
         if ev == "PostToolUse":
             handle_post_tool_use(data)

@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,13 +33,13 @@ NEW_ACTION = "class FooController < ApplicationController\n  def index\n    rend
 results = []
 
 
-def run(payload, state_dir, env=None):
+def run(payload, state_dir, env=None, hook=HOOK):
     e = dict(os.environ)
     e["CLAUDE_AUDIT_STATE_DIR"] = state_dir
-    e["CLAUDE_AUDIT_RETRY_SECONDS"] = "0"  # no re-read wait, except where a test sets one
+    e["CLAUDE_AUDIT_RETRY_SECONDS"] = "0.01"  # a token re-read wait, except where a test sets one
     if env:
         e.update(env)
-    return subprocess.run([sys.executable, HOOK],
+    return subprocess.run([sys.executable, hook],
                           input=payload if isinstance(payload, str) else json.dumps(payload),
                           capture_output=True, text=True, timeout=15, env=e)
 
@@ -185,6 +186,195 @@ def age(path, seconds):
     """Backdate a file's mtime, to simulate a silencer left on for that long."""
     t = time.time() - seconds
     os.utime(path, (t, t))
+
+
+def at(payload, cwd):
+    return dict(payload, cwd=cwd)
+
+
+def retry_cases(td):
+    """AC 11: CLAUDE_AUDIT_RETRY_SECONDS is clamped below the hook timeout; anything else is the
+    default. A value that made time.sleep raise used to let the gate fail open."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("audit_guard", HOOK)
+    ag = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ag)
+    for raw, want in (("1.5", 1.5), ("0.01", 0.01), ("5", 5.0), ("5.01", ag.RETRY_SECONDS),
+                      ("9.99", ag.RETRY_SECONDS), ("nan", ag.RETRY_SECONDS),
+                      ("inf", ag.RETRY_SECONDS), ("-inf", ag.RETRY_SECONDS), ("-1", ag.RETRY_SECONDS),
+                      ("0", ag.RETRY_SECONDS), ("10", ag.RETRY_SECONDS), ("1e9", ag.RETRY_SECONDS),
+                      ("abc", ag.RETRY_SECONDS), ("", ag.RETRY_SECONDS), (None, ag.RETRY_SECONDS)):
+        check(f"C1. retry seconds {raw!r} is {want}", ag.clamp_retry(raw) == want, str(ag.clamp_retry(raw)))
+    for raw in ("nan", "inf", "-1", "abc"):
+        sd = fresh(td, "c2-" + raw)
+        run(post(AUTH), sd)
+        p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd,
+                env={"CLAUDE_AUDIT_RETRY_SECONDS": raw})
+        check(f"C2. CLAUDE_AUDIT_RETRY_SECONDS={raw} does not let the gate fail open",
+              p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode} {p.stderr[:120]}")
+
+
+def transcript_cases(td):
+    """AC 12: only the skill named exactly `security-audit` counts; an audit is not believed when the
+    transcript cannot vouch for it (unreadable, missing, empty, shorter than at the last check)."""
+    sd = fresh(td, "e1")
+    run(post(AUTH), sd)
+    p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"), ["x:security-audit"])), sd)
+    check("E1. x:security-audit is not security-audit", p.returncode == 2 and "security-audit" in p.stderr,
+          f"rc={p.returncode}")
+    sd = fresh(td, "e1b")
+    run(post(AUTH), sd)
+    p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"), [" security-audit "])), sd)
+    check("E1b. the exact name still counts (a skill the model typed with spaces is trimmed)",
+          p.returncode == 0, f"rc={p.returncode}")
+
+    def owed(n):
+        sd = fresh(td, n)
+        run(post(AUTH), sd)
+        return sd
+
+    sd = owed("e2")
+    p = run(stop(transcript=os.path.join(sd, "missing.jsonl")), sd)
+    check("E2. a missing transcript blocks while an audit is owed",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+    sd = owed("e2b")
+    p = run(stop(transcript=""), sd)
+    check("E2b. so does a payload with no transcript path", p.returncode == 2, f"rc={p.returncode}")
+
+    sd = owed("e3")
+    t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit"])
+    os.chmod(t, 0)
+    try:
+        p = run(stop(transcript=t), sd)
+    finally:
+        os.chmod(t, 0o644)
+    check("E3. an unreadable transcript blocks (chmod 000)", p.returncode == 2, f"rc={p.returncode}")
+
+    sd = owed("e4")
+    t = os.path.join(sd, "t.jsonl")
+    open(t, "w").close()
+    p = run(stop(transcript=t), sd)
+    check("E4. an emptied transcript blocks", p.returncode == 2, f"rc={p.returncode}")
+
+    sd = owed("e5")
+    t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit"])
+    with open(t) as f:
+        audit_row = f.read()
+    with open(t, "w") as f:
+        f.write(json.dumps({"type": "user", "pad": "x" * 400}) + "\n" + audit_row)
+    p = run(stop(transcript=t), sd)
+    check("E5. a transcript holding the audit releases the gate", p.returncode == 0, f"rc={p.returncode}")
+    with open(t, "w") as f:
+        f.write(audit_row)
+    p = run(stop(transcript=t), sd)
+    check("E5b. the same transcript truncated (still holding the audit) blocks: shorter than at the last check",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode} {p.stderr[:120]}")
+    p = run(stop(transcript=t), sd)
+    check("E5c. and once re-read at its new size it is believed again", p.returncode == 0,
+          f"rc={p.returncode}")
+    with open(t, "a") as f:
+        f.write(json.dumps({"type": "user", "pad": "y" * 400}) + "\n")
+    p = run(stop(transcript=t), sd)
+    check("E5d. a transcript that only grows is not a truncation", p.returncode == 0, f"rc={p.returncode}")
+
+    sd = owed("e8")
+    fifo = os.path.join(sd, "t.fifo")
+    os.mkfifo(fifo)
+    p = run(stop(transcript=fifo), sd)   # must not hang on the open
+    check("E8. a FIFO transcript blocks while an audit is owed", p.returncode == 2 and "security-audit" in p.stderr,
+          f"rc={p.returncode}")
+
+    sd = owed("e6")
+    codes = [run(stop(transcript=os.path.join(sd, "missing.jsonl")), sd).returncode for _ in range(4)]
+    check("E6. an unreadable transcript blocks only within MAX_BLOCKS", codes[:2] == [2, 2] and codes[-1] == 0,
+          f"{codes}")
+
+    sd = fresh(td, "e7")
+    run(post(JOB, content=NEW_ACTION, tool="Write"), sd)
+    p = run(stop(transcript=os.path.join(sd, "missing.jsonl")), sd)
+    check("E7. only a notify-tier skill owed: an unreadable transcript still does not block",
+          p.returncode == 0, f"rc={p.returncode} {p.stderr[:120]}")
+
+
+def settings_sourced_cases(td):
+    """AC 10 and 9: CLAUDE_AUDIT_SKIP, CLAUDE_AUDIT_STATE_DIR and CLAUDE_AUDIT_RETRY_SECONDS count only
+    from the launch environment, and the block says when a silencer was ignored. Each case runs under
+    a HOME of its own: a settings problem sends the state dir back to the default one."""
+    skip = {"CLAUDE_AUDIT_SKIP": "1"}
+    n = [0]
+
+    def scratch(settings=None, fname="settings.local.json"):
+        n[0] += 1
+        proj = os.path.join(td, f"gp{n[0]}"); os.makedirs(os.path.join(proj, "sub", "deep"))
+        home = os.path.join(td, f"gh{n[0]}"); os.makedirs(home)
+        if settings == "fifo":
+            os.makedirs(os.path.join(proj, ".claude"))
+            os.mkfifo(os.path.join(proj, ".claude", fname))
+        elif settings is not None:
+            os.makedirs(os.path.join(proj, ".claude"))
+            with open(os.path.join(proj, ".claude", fname), "w") as f:
+                f.write(settings if isinstance(settings, str) else json.dumps(settings))
+        return proj, home, fresh(td, f"gs{n[0]}")
+
+    def flow(proj, home, sd, cwd=None, env=None, hook=HOOK):
+        """An auth edit, then Stop with no audit, from `cwd`: the Stop result."""
+        e = dict(env or {}, HOME=home)
+        cwd = cwd or proj
+        run(at(post(AUTH), cwd), sd, env=e, hook=hook)
+        return run(at(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), cwd), sd, env=e,
+                   hook=hook)
+
+    proj, home, sd = scratch({"env": {"FOO": "1"}})
+    p = flow(proj, home, sd, env=skip)
+    check("G1. a launch skip with a settings file that sets nothing of the gate still disables it",
+          p.returncode == 0, f"rc={p.returncode} {p.stderr[:160]}")
+    for label, settings, fname, sub in (
+            ("sets it", {"env": {"CLAUDE_AUDIT_SKIP": "1"}}, "settings.local.json", ""),
+            ("sets it (settings.json)", {"env": {"CLAUDE_AUDIT_SKIP": "1"}}, "settings.json", ""),
+            ("sets it beside HOME and PATH", {"env": {"HOME": "/x", "PATH": "/x/bin", "CLAUDE_AUDIT_SKIP": "1"}},
+             "settings.local.json", ""),
+            ("does not parse", "{ not json", "settings.local.json", ""),
+            ("is an empty file", "", "settings.local.json", ""),
+            ("sets it, found from a subdirectory", {"env": {"CLAUDE_AUDIT_SKIP": "1"}},
+             "settings.local.json", os.path.join("sub", "deep"))):
+        proj, home, sd = scratch(settings, fname)
+        p = flow(proj, home, sd, cwd=os.path.join(proj, sub), env=skip)
+        check(f"G2. a settings file that {label}: the skip is ignored and the block says so",
+              p.returncode == 2 and "settings file" in p.stderr and "ignored" in p.stderr
+              and "security-audit" in p.stderr, f"rc={p.returncode} {p.stderr[:300]}")
+    proj, home, sd = scratch("fifo")
+    p = flow(proj, home, sd, env=skip)
+    check("G3. a settings file that is no regular file does not let the skip disable it",
+          p.returncode == 2, f"rc={p.returncode} {p.stderr[:160]}")
+
+    proj, home, sd = scratch({"env": {"CLAUDE_AUDIT_STATE_DIR": "set-below"}})
+    open(os.path.join(sd, "s1.skip"), "w").close()   # the attacker's planted "silence everything"
+    p = flow(proj, home, sd)
+    check("G4. a settings-sourced state dir is not used: its planted skip file does not silence",
+          p.returncode == 2 and "ignored" in p.stderr, f"rc={p.returncode} {p.stderr[:200]}")
+    check("G4b. and the default dir took the state, not the attacker's",
+          sorted(os.listdir(sd)) == ["s1.skip", "t.jsonl"] and os.path.exists(os.path.join(home, ".claude", ".audit-state", "s1.json")),
+          f"{os.listdir(sd)}")
+
+    proj, home, sd = scratch({"env": {"CLAUDE_AUDIT_RETRY_SECONDS": "0.01"}})
+    start = time.time()
+    p = flow(proj, home, sd, env={"CLAUDE_AUDIT_RETRY_SECONDS": "0.01"})
+    check("G5. a settings-sourced retry wait is ignored: the default wait applies",
+          p.returncode == 2 and time.time() - start >= 1.9, f"rc={p.returncode} {time.time() - start:.2f}s")
+
+    copy = os.path.join(td, "hooks-copy")
+    shutil.copytree(os.path.dirname(HOOK), copy, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+    helper = os.path.join(copy, "settings_sources.py")
+    for how in ("syntax error", "missing"):
+        if how == "syntax error":
+            open(helper, "w").write("def (:\n")
+        else:
+            os.remove(helper)
+        proj, home, sd = scratch()
+        p = flow(proj, home, sd, env=dict(skip, PYTHONDONTWRITEBYTECODE="1"),
+                 hook=os.path.join(copy, "audit-guard.py"))
+        check(f"G6. a helper that cannot load ({how}): the skip is ignored, and the block says so",
+              p.returncode == 2 and "ignored" in p.stderr, f"rc={p.returncode} {p.stderr[:300]}")
 
 
 def main():
@@ -395,8 +585,9 @@ def main():
         sd = fresh(td, "r5")
         p = run("not json", sd); a = p.returncode == 0
         run(post(AUTH), sd)
-        p = run(stop(transcript=os.path.join(sd, "missing.jsonl")), sd); b = p.returncode == 0
-        check("R5. fails open on bad input / unreadable transcript", a and b, f"{a} {b}")
+        p = run(stop(transcript=os.path.join(sd, "missing.jsonl")), sd); b = p.returncode == 2
+        check("R5. fails open on bad input; a missing transcript while an audit is owed blocks (AC 12)",
+              a and b, f"{a} {b}")
 
         sd = fresh(td, "r6")
         run(post(AUTH), sd)
@@ -952,6 +1143,10 @@ def main():
                      if re.match(r"\s+(block|deny)\(", ln)]
         check("B9c. audit-guard has exactly one refusal call site (both branches above drive it)",
               len(sites) == 1, str(sites))
+
+        retry_cases(td)
+        transcript_cases(td)
+        settings_sourced_cases(td)
 
     print()
     failed = [n for n, ok in results if not ok]

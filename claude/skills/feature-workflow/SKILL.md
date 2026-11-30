@@ -62,7 +62,7 @@ Triples are `blocker,major,minor`; omitted counts are 0. Map each gate's own sca
 Critical / BLOCKER / 🔴; `major` = High / MAJOR / 🟠 or a `/code-review` correctness finding;
 `minor` = the rest. `--accepted` counts findings fixed or absorbed. Add `--skipped` for a gate that
 was due and not run. A delta re-audit is its own call. Gate ids: `1s` `2s` `5s` (security-audit),
-`2d-data` `2d-perf`, `5-data` `5-migration` `5-perf` `5-obs` `5-ui` (phase 5 audits), `5q`,
+`2d-data` `2d-perf`, `5-data` `5-migration` `5-perf` `5-obs` `5-ui` (phase 5 audits), `5-verify`, `5q`,
 `6-review` (`/code-review`).
 
 ## Asking the human — one round per gate, not one question at a time
@@ -322,7 +322,8 @@ Tasks live in the plan (phase 2) — there is no separate phase; the number stay
   review.
 
 ## 5. Verify — does it work?
-Deterministic checks only. No AI review in this phase. Everything here can change code, which is
+Deterministic checks, plus observing the running app (`verify-change`). No AI review of the diff
+in this phase. Everything here can change code, which is
 why it runs before phase 6. When phase 4 was delegated, `implementer` did the suite, coverage and
 criteria trace below; the audit gates always run in this session, on Opus — CLAUDE.md forbids
 downgrading `security-audit`, and the same holds for the other audits.
@@ -337,7 +338,14 @@ downgrading `security-audit`, and the same holds for the other audits.
   eye in review.
 - For frontend changes, also drive the affected screen — in the same `ui-reviewer` launch as
   `ui-review`, never with screenshots in this session — and report what you observed,
-  not just that tests pass.
+  not just that tests pass. Put the observable UI criteria and their drive steps in that brief,
+  only after `verify-change`'s recipe check and local-only checks (*The repo's recipe*, *How it
+  runs* step 5) have passed.
+- **Drive the change** with `verify-change` once the suite is green, when an acceptance criterion
+  is observable, before the security audit below, so a fix it causes is audited: it runs the
+  repo's `verify` recipe (UI criteria already driven in the launch above, or in one launch of
+  their own when the diff has no UI files), checks at most 3 criteria, and offers to draft a
+  recipe when the repo has none.
 - **Security audit — mandatory, every change, every tier.** Invoke the `security-audit` skill,
   **IMPL phase**, on the diff; pass the phase, the repo path and diff command (`git diff main` if uncommitted), the spec path, and
   on a re-audit the previous findings. Relay its return verbatim. Keep it on the security-logic seam — authorization, tenancy, IDOR,
@@ -364,7 +372,7 @@ downgrading `security-audit`, and the same holds for the other audits.
   metric for the thing that matters.
 - **Gate: everything must be green before phase 6.** A red suite means fix, then re-verify.
 - At triage, log each audit above that ran (`5s`, `5-data`, `5-migration`, `5-perf`, `5-obs`,
-  `5-ui`), with `--accepted` counting what was fixed.
+  `5-ui`, `5-verify`), with `--accepted` counting what was fixed.
 
 ## 5q. Independent QA (never without the human's yes)
 The `qa` agent is the most expensive step in this workflow, and only the human decides whether a
@@ -433,8 +441,8 @@ own commit.
   tests for the files a fix touched. Never start the full suite while a review is running or its
   fixes are pending: a run that predates the last fix is spent. After the last fix, if any fix
   changed code, run the full suite once in the lefthook form `verification-before-completion`
-  names and re-check coverage on the changed code. This holds inline and for an `implementer` in
-  fix mode.
+  names, re-check coverage on the changed code, and re-run only the `verify-change` criteria whose
+  code a fix changed. This holds inline and for an `implementer` in fix mode.
 - CHECKPOINT: human arbitrates the triage before the PR is opened. Open with the approval brief, triage form.
 
 ## 7. Close

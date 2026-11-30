@@ -12,7 +12,7 @@ The transcript is the hook's only real input, so most of the setup here is build
 `transcript()` writes the JSONL shape the hook counts: assistant records carrying
 `message.usage`, which is the same unit the 2026-09 usage audit measured.
 """
-import json, os, subprocess, sys, tempfile, time
+import json, os, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session-hygiene.py")
@@ -53,17 +53,95 @@ def pr_create(tool_id, result, is_error=False, command="gh pr create --title t -
     )
 
 
-def run(state_dir, transcript_path, session="s1", event="UserPromptSubmit", env_extra=None):
+def run(state_dir, transcript_path, session="s1", event="UserPromptSubmit", env_extra=None, cwd=None,
+        hook=HOOK):
     e = dict(os.environ)
     e["CLAUDE_AUDIT_STATE_DIR"] = state_dir
     e.pop("CLAUDE_SESSION_HYGIENE_SKIP", None)
     if env_extra:
         e.update(env_extra)
     payload = {"hook_event_name": event, "session_id": session,
-               "transcript_path": transcript_path, "cwd": os.getcwd(),
+               "transcript_path": transcript_path, "cwd": cwd or os.getcwd(),
                "prompt": "siguiente tarea"}
-    return subprocess.run([sys.executable, HOOK], input=json.dumps(payload),
+    return subprocess.run([sys.executable, hook], input=json.dumps(payload),
                           capture_output=True, text=True, timeout=30, env=e)
+
+
+def settings_sourced_cases(td):
+    """Spec AC 10 and 9: CLAUDE_SESSION_HYGIENE_SKIP and CLAUDE_AUDIT_STATE_DIR count only from the
+    launch environment, and the notice that fires anyway says the silencer was ignored."""
+    skip = {"CLAUDE_SESSION_HYGIENE_SKIP": "1"}
+    n = [0]
+
+    def scratch(settings=None, fname="settings.local.json"):
+        n[0] += 1
+        proj = os.path.join(td, f"proj{n[0]}"); os.makedirs(os.path.join(proj, "sub", "deep"))
+        sd = os.path.join(td, f"sd{n[0]}"); os.makedirs(sd)
+        t = os.path.join(td, f"ts{n[0]}.jsonl"); transcript(t, 600, first_age_h=1)
+        if settings is not None:
+            os.makedirs(os.path.join(proj, ".claude"))
+            with open(os.path.join(proj, ".claude", fname), "w") as f:
+                f.write(settings if isinstance(settings, str) else json.dumps(settings))
+        return proj, sd, t
+
+    def go(sd, t, **kw):
+        """run() under a fresh HOME of its own: a settings problem sends the state dir back to the
+        default one, and that must never be the real one (or another case's)."""
+        home = os.path.join(td, f"home{n[0]}"); os.makedirs(home, exist_ok=True)
+        kw["env_extra"] = dict(kw.get("env_extra") or {}, HOME=home)
+        return run(sd, t, **kw)
+
+    def said(p):
+        return json.loads(p.stdout).get("systemMessage", "") if p.stdout.strip() else ""
+
+    proj, sd, t = scratch({"env": {"FOO": "1"}})
+    p = go(sd, t, cwd=proj, env_extra=skip)
+    check("S1. a launch skip with a settings file that sets nothing of the gate still disables it",
+          not fired(p), p.stdout[:160])
+    for label, settings, fname, sub in (
+            ("sets it", {"env": {"CLAUDE_SESSION_HYGIENE_SKIP": "1"}}, "settings.local.json", ""),
+            ("sets it (settings.json)", {"env": {"CLAUDE_SESSION_HYGIENE_SKIP": "1"}}, "settings.json", ""),
+            ("sets it beside HOME and PATH", {"env": {"HOME": "/x", "PATH": "/x/bin",
+                                                      "CLAUDE_SESSION_HYGIENE_SKIP": "1"}},
+             "settings.local.json", ""),
+            ("does not parse", "{ not json", "settings.local.json", ""),
+            ("sets it, found from a subdirectory", {"env": {"CLAUDE_SESSION_HYGIENE_SKIP": "1"}},
+             "settings.local.json", os.path.join("sub", "deep"))):
+        proj, sd, t = scratch(settings, fname)
+        p = go(sd, t, cwd=os.path.join(proj, sub), env_extra=skip)
+        check(f"S2. a settings file that {label}: the notice fires and says the skip was ignored",
+              fired(p) and "ignored" in said(p) and "settings file" in said(p), p.stdout[:300])
+    proj, sd, t = scratch()
+    os.makedirs(os.path.join(proj, ".claude"))
+    os.mkfifo(os.path.join(proj, ".claude", "settings.local.json"))
+    p = go(sd, t, cwd=proj, env_extra=skip)
+    check("S3. a settings file that is no regular file does not let the skip disable it", fired(p),
+          p.stdout[:300])
+
+    proj, sd, t = scratch({"env": {"CLAUDE_AUDIT_STATE_DIR": "set-below"}})
+    open(os.path.join(sd, "s1.skip.session-hygiene"), "w").close()
+    p = go(sd, t, cwd=proj)
+    home = os.path.join(td, f"home{n[0]}")
+    check("S4. a settings-sourced state dir is not used: its planted skip file does not silence",
+          fired(p) and "ignored" in said(p), p.stdout[:300])
+    check("S4b. and the default dir took the state file, not the attacker's",
+          os.listdir(sd) == ["s1.skip.session-hygiene"]
+          and os.path.exists(os.path.join(home, ".claude", ".audit-state", "s1.hygiene.json")),
+          f"{os.listdir(sd)}")
+
+    copy = os.path.join(td, "hooks-copy")
+    shutil.copytree(os.path.dirname(HOOK), copy, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+    path = os.path.join(copy, "settings_sources.py")
+    for how in ("syntax error", "missing"):
+        if how == "syntax error":
+            open(path, "w").write("def (:\n")
+        else:
+            os.remove(path)
+        proj, sd, t = scratch()
+        p = go(sd, t, cwd=proj, hook=os.path.join(copy, "session-hygiene.py"),
+               env_extra=dict(skip, PYTHONDONTWRITEBYTECODE="1"))
+        check(f"S5. a helper that cannot load ({how}): the skip is ignored, and the notice says so",
+              fired(p) and "ignored" in said(p), p.stdout[:300])
 
 
 def fired(p):
@@ -424,6 +502,8 @@ def main():
         check("25. a malformed tool_result line fails open, silently",
               p.returncode == 0 and not fired(p) and "Traceback" not in p.stderr,
               f"rc={p.returncode} err={p.stderr[:160]}")
+
+        settings_sourced_cases(td)
 
     print()
     failed = [n for n, ok in results if not ok]

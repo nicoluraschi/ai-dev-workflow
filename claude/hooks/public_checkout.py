@@ -115,12 +115,15 @@ def cd_untrusted(token_lists, heads, seps):
 
 def cd_target(head, args):
     """The directory a cd/pushd/popd moves to, or None when it cannot be known statically: `-`,
-    popd, a bare pushd, `pushd +N`/`-N`, `~user`, anything with a substitution or variable."""
+    popd, a bare pushd, `pushd +N`/`-N`, `~user`, anything with a substitution or variable, and two
+    operands (zsh's `cd OLD NEW` substitutes inside $PWD)."""
     if head == "popd":
         return None
     args = [a for a in args if a == "-" or not a.startswith("-") or re.fullmatch(r"-\d+", a)]
     if not args:
         return None if head == "pushd" else "~"
+    if len(args) > 1:
+        return None
     target = args[0]
     if target == "-" or "$" in target or "`" in target or re.fullmatch(r"[+-]\d+", target):
         return None

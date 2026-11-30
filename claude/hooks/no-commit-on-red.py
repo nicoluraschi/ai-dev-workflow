@@ -18,7 +18,8 @@ still blocks on its own.
 ESCAPE HATCH: CLAUDE_RED_SUITE_SKIP=1 in the environment. Deliberately an env var and NOT a
 state file: a `.skip` file was measured silencing security-audit for twelve hours because a
 session is not a unit of time. An env var dies with the shell, so it cannot be left on and
-forgotten.
+forgotten. Only the launch environment counts: one a settings file sets (or that cannot be ruled out)
+is ignored, and the block says so (settings_sources.launch_env).
 
 It cannot trap you in a loop: it gates one command, so re-running the suite (or doing anything
 else) is always available. Fails OPEN on any error, like every other hook here.
@@ -27,6 +28,22 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import settings_sources as ss  # noqa: E402
+except Exception:   # a helper that cannot load: every settings-sourceable var is ignored
+    ss = None
+
+
+def launch_env(var, data):
+    """(value, why-ignored): `var` only when it came from the launch environment, never from a
+    settings file (settings_sources.launch_env); without the helper no value is trusted."""
+    try:
+        return ss.launch_env(var, data)
+    except Exception:   # also ss being None
+        return None, (f"{var} is ignored: a settings file could not be ruled out" if var in os.environ else "")
+
 
 # `git commit`, `git -C <path> commit`, `git add -A && git commit`. Anchored to the start of a
 # line or to a shell separator so that a mention inside a quoted string is not a commit.
@@ -247,7 +264,8 @@ def main():
         allow()
 
     try:
-        if os.environ.get("CLAUDE_RED_SUITE_SKIP") == "1":
+        skip, ignored = launch_env("CLAUDE_RED_SUITE_SKIP", data)
+        if skip == "1":
             allow()
         if data.get("tool_name") != "Bash":
             allow()
@@ -287,7 +305,8 @@ def main():
             "If it is already green, re-run it so the gate can see the result; the gate only\n"
             "believes output it has observed, never a claim that it passes.\n"
             "To commit over a red suite on purpose: CLAUDE_RED_SUITE_SKIP=1 (an env var, so it\n"
-            "dies with the shell and cannot be left on and forgotten)."
+            "dies with the shell and cannot be left on and forgotten)." +
+            (f"\nNote: {ignored}." if ignored else "")
         )
     except SystemExit:
         raise

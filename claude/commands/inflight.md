@@ -11,5 +11,5 @@ run it and relay what it says.
    "check before removing" note: those are safe to clear. A stale one with the note needs the
    user to look first, for the reason it gives.
 3. Do not remove, merge, push or close anything, and do not run follow-up git or gh commands.
-   Cleaning up is the user's call: `/ship` from a worktree whose PR is open, or
+   Cleaning up is the user's call: `/land` from a worktree whose PR is open, or
    `git worktree remove` by the user for one already merged.

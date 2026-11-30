@@ -29,6 +29,8 @@ Escape hatches (the HUMAN's; this hook prints no recipe, and gate-state-guard.py
 writing the state dir):
   1. touch "$STATE/<session_id>.skip.session-hygiene"  -- silence for SKIP_TTL_SECONDS.
   2. CLAUDE_SESSION_HYGIENE_SKIP=1                     -- disable entirely.
+Only the launch environment counts for 2 and for CLAUDE_AUDIT_STATE_DIR: one a settings file sets (or
+that cannot be ruled out) is ignored, and the notice says so (settings_sources.launch_env).
 A silencer EXPIRES, for the same reason audit-guard's does: a session is not a unit of time,
 so "just for now" would otherwise quietly become "for the rest of the week".
 """
@@ -38,6 +40,31 @@ import re
 import sys
 import time
 from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import settings_sources as ss  # noqa: E402
+except Exception:   # a helper that cannot load: every settings-sourceable var is ignored
+    ss = None
+
+PAYLOAD = {}      # the UserPromptSubmit payload main() read, for launch_env
+LAUNCH = {}       # var -> (value, why-ignored), one lookup per var
+IGNORED = []      # why a silencer was ignored, for the notice shown to the developer
+
+
+def launch_env(var):
+    """`var` only when it came from the launch environment, never from a settings file
+    (settings_sources.launch_env); without the helper no value is trusted."""
+    if var not in LAUNCH:
+        try:
+            LAUNCH[var] = ss.launch_env(var, PAYLOAD)
+        except Exception:   # also ss being None
+            LAUNCH[var] = (None, f"{var} is ignored: a settings file could not be ruled out"
+                           if var in os.environ else "")
+        if LAUNCH[var][1] and LAUNCH[var][1] not in IGNORED:
+            IGNORED.append(LAUNCH[var][1])
+    return LAUNCH[var][0]
+
 
 # Where compaction happens.
 MSG_THRESHOLD = 500
@@ -62,7 +89,7 @@ def allow():
 
 
 def state_dir():
-    d = os.environ.get("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
+    d = launch_env("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -267,7 +294,8 @@ def main():
     try:
         if data.get("hook_event_name") != "UserPromptSubmit":
             allow()
-        if os.environ.get("CLAUDE_SESSION_HYGIENE_SKIP"):
+        PAYLOAD.update(data)
+        if launch_env("CLAUDE_SESSION_HYGIENE_SKIP"):
             allow()
 
         session = safe_session(data.get("session_id"))
@@ -313,6 +341,7 @@ def main():
         }}
         shown = ([pr_notice(s["pr_url"])] if "pr" in fresh else []) + (
             [concurrency_notice(others)] if "concurrent" in fresh else [])
+        shown += [f"Note: {why}." for why in IGNORED]
         if shown:
             out["systemMessage"] = " ".join(shown)
         print(json.dumps(out))

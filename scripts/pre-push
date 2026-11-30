@@ -13,7 +13,9 @@ one `<local ref> <local sha> <remote ref> <remote sha>` line per ref. For each r
 
 <range> is `<remote sha>..<local sha>`, or just the local sha (the whole ref) when the remote
 sha is all zeros. A remote sha that is not a local commit is refused before any scan (fetch
-first), since gitleaks passes a range it cannot resolve. A deletion is skipped. No ref line at
+first), since gitleaks passes a range it cannot resolve. A non-zero remote sha must be an ancestor
+of the local sha (fast-forward only; any other result is refused before any scan), and every ref
+deletion is refused: the public repo holds only `main`. No ref line at
 all is a failure, as is a missing gitleaks, root file, extra-scanner pointer, scanner or
 denylist. Exit 0 pass, 1 refuse. Stdlib only.
 """
@@ -78,6 +80,10 @@ def check_ref(local_sha, remote_sha, remote_ref, root, remote):
             failures.append(f"{remote_ref}: remote sha {remote_sha} is not a local commit; "
                             f"run `git fetch {remote}` first")
             return failures
+        if run(["git", "merge-base", "--is-ancestor", remote_sha, local_sha]).returncode != 0:
+            failures.append(f"{remote_ref}: non-fast-forward: remote {remote_sha} is not an "
+                            f"ancestor of {local_sha}")
+            return failures
         rng = f"{remote_sha}..{local_sha}"
     leaks = run(["gitleaks", "git", f"--log-opts={rng}", "--redact"])
     if leaks.returncode != 0:
@@ -113,8 +119,9 @@ def main(argv):
             raise Refuse(f"malformed ref line: {' '.join(fields)!r}")
         _local_ref, local_sha, remote_ref, remote_sha = fields
         if set(local_sha) == {"0"}:
-            continue  # a deletion pushes no content
-        failures += check_ref(local_sha, remote_sha, remote_ref, root, argv[0])
+            failures.append(f"{remote_ref}: ref deletion refused")
+            continue
+        failures +=check_ref(local_sha, remote_sha, remote_ref, root, argv[0])
     for f in failures:
         print(f"pre-push: {f}", file=sys.stderr)
     return 1 if failures else 0

@@ -93,7 +93,10 @@ purely functional — UI regressions are caught here, by measurement, not by eye
 Run `frontend-iteration` first if the project has it, so the review has the design contract.
 The screenshots and checks run inside the `ui-reviewer` agent, as `ui-review` step 1 says;
 relay its findings verbatim. In the light lane, ask it for blockers and majors only (`ui-review`
-step 5); the trivial lane gets the full report.
+step 5); the trivial lane gets the full report. In the light lane, also put the observable UI
+criteria and their drive steps in this launch's brief (`verify-change` *How it runs*), so they are
+driven here, not in a second browser run — only after `verify-change`'s recipe check and
+local-only checks (*The repo's recipe*, *How it runs* step 5) have passed.
 
 ### 4. Scope pass
 Read the diff as a reviewer would and answer one question: **does every changed line trace
@@ -160,11 +163,15 @@ few lines, touches logic rather than data, or when check 4 found something.
 
 After the four checks, the light lane always runs, in order:
 
-1. `security-audit` **IMPL phase** on the diff (5s). It runs in a fresh fork that sees only its
+1. **`verify-change`** when an acceptance criterion is observable: it drives the running app with
+   the repo's `verify` recipe (UI criteria already driven in check 3's launch, or in one launch of
+   their own when the diff has no UI files), at most 3 criteria, and offers to draft a recipe when
+   the repo has none. Report it as a `Verify` line.
+2. `security-audit` **IMPL phase** on the diff (5s). It runs in a fresh fork that sees only its
    args: pass the phase, the repo path and diff command (`git diff main` for uncommitted work), the acceptance criteria, any decision
    agreed only in chat, and on a re-audit the previous findings (its *Inputs* table). Relay its
    return verbatim. Its triage decides NARROW or FULL; a 🔴 Critical blocks, as everywhere.
-2. **Review, then triage it by hand** with `receiving-code-review` (fix now / defer / reject),
+3. **Review, then triage it by hand** with `receiving-code-review` (fix now / defer / reject),
    fixing inline before any next round — at most two rounds:
    ```
    /code-review medium --max-findings 5          # routine
@@ -175,11 +182,12 @@ After the four checks, the light lane always runs, in order:
    findings without reviewing them again. A correctness bug you cannot fix with confidence goes
    to the human before the PR is opened; anything else left goes to its **Deferred** section. The cap is on
    `/code-review` only — a fixed hunk still gets its 5s re-audit, and a 🔴 Critical still blocks.
-3. **Related tests between rounds, the full suite once at the end.** While fixing, run only the
+4. **Related tests between rounds, the full suite once at the end.** While fixing, run only the
    tests for the files a fix touched. Never start the full suite while a review is running or its
    fixes are pending: a run that predates the last fix is spent. After the last fix, if any fix
-   changed code, run the full suite once in the lefthook form `verification-before-completion`
-   names and re-check coverage (checks 1–2).
+   (a `verify-change` fix included) changed code, run the full suite once in the lefthook form `verification-before-completion`
+   names and re-check coverage (checks 1–2), and re-run only the `verify-change` criteria whose
+   code a fix changed.
 
 The conditional audits in *Data, migrations and observability* still fire on what the change is —
 a new job or integration in this lane gets `observability`.
@@ -202,7 +210,7 @@ gate-log add --gate trivial-check --lane <trivial|light> --tier routine --slug <
   or uncovered logic is `major`; scope leftovers are `minor`), `--accepted` what was fixed before
   the PR. A clean run is recorded with zeros.
 - Add one call per audit you actually ran: `5s` (security-audit), `5-data`, `5-migration`, `5-obs`,
-  `5-ui` (`ui-review`), and in the light lane `6-review` once, both rounds summed (fix now → `--accepted`, reject →
+  `5-ui` (`ui-review`), and in the light lane `5-verify` (`verify-change`, only with a recipe) and `6-review` once, both rounds summed (fix now → `--accepted`, reject →
   `--rejected`, defer → `--deferred`). Triples are `blocker,major,minor`: Critical / 🔴 = blocker, High / 🟠 =
   major, the rest minor — the mapping in `feature-workflow` *Gate scorecard*. For `5-ui` use its
   Severity column, and count `Minors omitted: <n>` in `--found` minor.

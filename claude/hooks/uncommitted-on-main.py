@@ -27,6 +27,8 @@ denies the agent writing the state dir):
   1. Commit it, or move it to a branch (the intended path).
   2. touch "$STATE/<session_id>.skip.uncommitted-on-main"  -- silence for SKIP_TTL_SECONDS.
   3. CLAUDE_MAIN_DIRTY_SKIP=1                              -- disable entirely.
+Only the launch environment counts for 3 and for CLAUDE_AUDIT_STATE_DIR: one a settings file sets (or
+that cannot be ruled out) is ignored, and the block says so (settings_sources.launch_env).
 
 Fails OPEN on any error, like every hook here: it must never wedge a session.
 """
@@ -36,6 +38,31 @@ import os
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import settings_sources as ss  # noqa: E402
+except Exception:   # a helper that cannot load: every settings-sourceable var is ignored
+    ss = None
+
+PAYLOAD = {}      # the Stop payload main() read, for launch_env
+LAUNCH = {}       # var -> (value, why-ignored), one lookup per var
+IGNORED = []      # why a silencer was ignored, for the block message
+
+
+def launch_env(var):
+    """`var` only when it came from the launch environment, never from a settings file
+    (settings_sources.launch_env); without the helper no value is trusted."""
+    if var not in LAUNCH:
+        try:
+            LAUNCH[var] = ss.launch_env(var, PAYLOAD)
+        except Exception:   # also ss being None
+            LAUNCH[var] = (None, f"{var} is ignored: a settings file could not be ruled out"
+                           if var in os.environ else "")
+        if LAUNCH[var][1] and LAUNCH[var][1] not in IGNORED:
+            IGNORED.append(LAUNCH[var][1])
+    return LAUNCH[var][0]
+
 
 MAX_BLOCKS = 2
 SKIP_TTL_SECONDS = 4 * 3600
@@ -98,7 +125,7 @@ def block(msg):
 
 
 def state_dir():
-    d = os.environ.get("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
+    d = launch_env("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -277,7 +304,8 @@ def main():
     try:
         if data.get("hook_event_name") != "Stop":
             allow()
-        if os.environ.get("CLAUDE_MAIN_DIRTY_SKIP") == "1":
+        PAYLOAD.update(data)
+        if launch_env("CLAUDE_MAIN_DIRTY_SKIP") == "1":
             allow()
 
         session = safe_session(data.get("session_id"))
@@ -321,6 +349,7 @@ def main():
         lines.append("Do NOT `git switch -c` in this checkout -- that just moves the violation.")
         lines.append("docs/** is exempt, except docs/ai-profile.md.")
         lines.append(f"To silence this gate ({SKILL}), ask the human to silence it.")
+        lines += [f"Note: {why}." for why in IGNORED]
         block("\n".join(lines))
     except SystemExit:
         raise

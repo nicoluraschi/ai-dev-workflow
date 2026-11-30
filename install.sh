@@ -60,7 +60,7 @@ ZED_BINS=(zed-ruby-test)
 
 # suite-queue serializes the heavy pre-push suites across repos (one Ruby and one
 # JS suite at a time); the lefthook configs call it by name, linked onto PATH like
-# codex-audit. ship, behind /ship, merges a PR and cleans up its branch and worktree.
+# codex-audit. ship, behind /land, merges a PR and cleans up its branch and worktree.
 # inflight, behind /inflight, lists open PRs and worktrees, stale ones marked.
 GIT_BINS=(suite-queue ship inflight)
 

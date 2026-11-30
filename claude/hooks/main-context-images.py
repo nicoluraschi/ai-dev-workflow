@@ -13,13 +13,20 @@ readable -- those are the user's own screenshots, which the user asked to be loo
 
 The HUMAN silences it for one session (the refusal does not print this, and gate-state-guard.py
 denies the agent writing it): touch "$STATE/<session_id>.skip.main-context-images", where
-$STATE is the audit-guard state dir. Fails OPEN like the other hooks here: a broken payload
+$STATE is the audit-guard state dir (CLAUDE_AUDIT_STATE_DIR counts only from the launch environment:
+one a settings file sets is ignored, and the refusal says so). Fails OPEN like the other hooks here: a broken payload
 never wedges the session.
 """
 import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import settings_sources as ss  # noqa: E402
+except Exception:   # a helper that cannot load: every settings-sourceable var is ignored
+    ss = None
 
 NAME = "main-context-images"
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -53,8 +60,24 @@ def in_user_dir(path):
     return os.path.realpath(os.path.expanduser(path)).lower().startswith(USER_DIRS)
 
 
-def skip_path(session):
-    d = os.environ.get("CLAUDE_AUDIT_STATE_DIR") or os.path.expanduser("~/.claude/.audit-state")
+IGNORED = []   # why the state dir override was ignored, for the refusal
+
+
+def launch_env(var, data):
+    """`var` only when it came from the launch environment, never from a settings file
+    (settings_sources.launch_env); without the helper no value is trusted."""
+    try:
+        value, why = ss.launch_env(var, data)
+    except Exception:   # also ss being None
+        value, why = None, (f"{var} is ignored: a settings file could not be ruled out"
+                            if var in os.environ else "")
+    if why:
+        IGNORED.append(why)
+    return value
+
+
+def skip_path(session, data):
+    d = launch_env("CLAUDE_AUDIT_STATE_DIR", data) or os.path.expanduser("~/.claude/.audit-state")
     # The id is interpolated into a filename; anything but a plain id never matches a skip.
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(session or "")):
         return None
@@ -87,10 +110,10 @@ def main():
         if isinstance(file_path, str) and file_path and not in_user_dir(file_path):
             allow()
 
-    skip = skip_path(data.get("session_id"))
+    skip = skip_path(data.get("session_id"), data)
     if skip and os.path.exists(skip):
         allow()
-    deny(REASON)
+    deny(REASON + "".join(f" Note: {why}." for why in IGNORED))
 
 
 if __name__ == "__main__":
