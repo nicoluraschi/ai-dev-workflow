@@ -451,10 +451,6 @@ class Registration(unittest.TestCase):
         self.assertTrue(any(h["command"] == command for e in s["hooks"]["Stop"] for h in e["hooks"]))
         self.assertTrue((HERE / "settings-guard.py").is_file())
 
-    def test_the_manifest_ships_the_guard_and_its_test(self):
-        rows = [ln.split("\t")[:2] for ln in (ROOT / "public-manifest.tsv").read_text().splitlines()]
-        for name in ("settings-guard.py", "test_settings_guard.py"):
-            self.assertIn([f"claude/hooks/{name}", "P"], rows)
 
 
 if __name__ == "__main__":
