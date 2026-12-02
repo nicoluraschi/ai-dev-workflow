@@ -21,7 +21,7 @@ conversation. The caller passes, in `args`:
 | The diff command and the repo path: `git diff main` while work is uncommitted (`main...HEAD` sees commits only), or a file list | IMPL |
 | SPEC's threats (1s) | DESIGN |
 | Decisions agreed in chat that are not in any file | whenever they exist |
-| Previous audit's findings and the range since it | a re-audit (delta) |
+| Previous audit's findings, how each was handled (fixed / deferred / rejected / human), the round number, and the range since it | a re-audit (delta) |
 
 An input you need is missing → return `Security audit — <phase>: ⚪ not run — missing <input>`
 and stop. Never guess the phase, the range or a previous finding. You cannot ask anyone: the
@@ -78,16 +78,33 @@ status table are deliverables, not padding.
 
 ## Re-audit after a fix — the delta
 
-The gate re-fires after each sensitive edit: a fix can introduce what it was for. On a re-invocation **in the same session** (the caller passes the previous findings and the
+The gate re-fires after each sensitive edit: a fix can introduce what it was for. The caller batches
+its fixes and re-audits once per batch, not once per fix. On a re-invocation **in the same session** (the caller passes the previous findings and the
 range since that audit), audit only the hunks changed since the previous audit, plus every previous finding (closed, and stayed closed). No checklist over
-unchanged code, no stack re-detection, no restating accepted findings.
+unchanged code, no stack re-detection, no restating accepted findings. A previous finding that was
+deferred, rejected or escalated to the human appears only in the status table, never again under
+**New in the delta**. Only the human defers or rejects a Critical or High: until they decide, it
+stays ⚠️ still open.
+
+**Re-audits converge.** Each pass is a fresh read and will always find another Low, so the round
+count is decided by severity, not by whether anything was found. Round 1 is the first IMPL audit of
+the change; each delta is the next round.
+- **Round 1:** the caller fixes any finding, or defers a Medium, Low or Info one.
+- **Rounds 2–3:** only 🔴 Critical and 🟠 High findings are fixed inline, then re-audited as a delta.
+  🟡 Medium, 🔵 Low and ℹ️ Info go to the PR's **Deferred** section unfixed, so no edit reopens
+  the gate and the committed code is exactly the code that was audited.
+- **Round 4 and every later round** run only with the human's OK. When round 3 still reports a Critical or High, the
+  caller asks **before** editing anything: fix it and run round 4, or leave it unfixed for the
+  human, listed in the PR body and never deferred silently. A round-3 🔴 Critical is that same
+  question, asked with the **STOP** notice (*Blocking behavior*); before round 3 a Critical is fixed
+  and re-audited as usual.
 
 ```
 **Security audit — re-audit over the delta.** [N] file(s) changed since the last audit.
 
 | Previous finding | Status |
 |---|---|
-| [#/severity/what] | ✅ closed / ⚠️ still open / 🔴 regressed |
+| [#/severity/what] | ✅ closed / ⚠️ still open / 🔴 regressed / ⏸ deferred, rejected or human, its lines untouched by the delta (not re-raised) |
 
 **New in the delta:** [findings table, or "none"]
 **Verdict:** 🟢 No blockers / 🔴 [N] critical

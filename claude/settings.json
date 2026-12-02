@@ -121,6 +121,11 @@
             "type": "command",
             "command": "python3 \"$HOME/.claude/hooks/gate-state-guard.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/hooks/audit-guard.py\"",
+            "timeout": 10
           }
         ]
       }

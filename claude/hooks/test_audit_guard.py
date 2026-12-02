@@ -57,6 +57,26 @@ def stop(session="s1", transcript=""):
             "transcript_path": transcript, "stop_hook_active": False}
 
 
+def bash(command, session="s1", transcript=""):
+    return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": session,
+            "tool_input": {"command": command}, "transcript_path": transcript}
+
+
+class Both:
+    """A Stop and a `git commit` run on the same state, read as one refusal: returncode 2 when
+    either refused, stderr joined. In a repo, security-audit refuses at the commit, not at Stop."""
+
+    def __init__(self, stop_p, commit_p):
+        self.stop, self.commit = stop_p, commit_p
+        self.returncode = 2 if 2 in (stop_p.returncode, commit_p.returncode) else 0
+        self.stderr = stop_p.stderr + commit_p.stderr
+
+
+def stop_and_commit(sd, transcript=None):
+    t = transcript or transcript_with(os.path.join(sd, "t.jsonl"))
+    return Both(run(stop(transcript=t), sd), run(bash("git commit -m x", transcript=t), sd))
+
+
 def transcript_with(path, skills=(), offset=60):
     lines = []
     for sk in skills:
@@ -163,12 +183,12 @@ def fresh(td, n):
 
 
 def gate(td, root, rel, n):
-    """Edit `rel` inside the checkout `root`, then Stop with no audit run: the Stop result."""
+    """Edit `rel` inside the checkout `root`, then Stop and `git commit` with no audit run."""
     sd = fresh(td, n)
     fp = os.path.join(root, rel)
     os.makedirs(os.path.dirname(fp), exist_ok=True)
     run(post(fp), sd)
-    return run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+    return stop_and_commit(sd)
 
 
 def write_ignore(root, body):
@@ -375,6 +395,328 @@ def settings_sourced_cases(td):
                  hook=os.path.join(copy, "audit-guard.py"))
         check(f"G6. a helper that cannot load ({how}): the skip is ignored, and the block says so",
               p.returncode == 2 and "ignored" in p.stderr, f"rc={p.returncode} {p.stderr[:300]}")
+
+
+def commit_gate_cases(td):
+    """Plan B: inside a git repo an owed security-audit refuses `git commit`, `git push` and
+    `gh pr create`, not the end of the turn; outside any repo, Stop still blocks."""
+    repo = mkrepo(td, "commit-gate")
+    sec = os.path.join(repo, "app/controllers/sessions_controller.rb")
+    mig = os.path.join(repo, "db/migrate/20260101_add_flag.rb")
+
+    def owed(n, fp=sec):
+        sd = fresh(td, n)
+        run(post(fp), sd)
+        return sd, transcript_with(os.path.join(sd, "t.jsonl"))
+
+    sd, t = owed("b1")
+    p = run(stop(transcript=t), sd)
+    out = p.stdout.strip()
+    check("B1. in a repo, Stop with security-audit owed allows, with a one-line reminder",
+          p.returncode == 0 and "security-audit" in out and len(out.splitlines()) == 1
+          and "systemMessage" in out, f"rc={p.returncode} out={out[:200]} err={p.stderr[:200]}")
+
+    for i, cmd in enumerate(("git commit -m x", "git push origin feat", "gh pr create --fill",
+                             "python3 -m pytest && git commit -m x", "echo a; git push",
+                             "git add -A && git commit -F msg.txt", "/usr/bin/git commit -m x",
+                             "git -c core.hooksPath=x commit -m x", "FOO=1 git push",
+                             "make lint && gh pr create --title t", "gh -R me/repo pr create --fill",
+                             "gh --repo me/repo pr create", "git --git-dir .git commit -m x",
+                             "env git commit -m x", "command git push", "sudo git push",
+                             "bash -c 'git commit -m x'", "sh -c \"npm test && gh pr create\"",
+                             "env FOO=1 git push", "sudo -u root git commit -m x",
+                             "nice -n 10 git push", "env -u X git push", "timeout 60 git push",
+                             "{ git push; }", "if true; then git push; fi",
+                             "for b in x; do git push origin b; done", "gh pr -R a/b create --fill",
+                             "git \\\ncommit -m x", "echo a#b; git push",
+                             "git commit -F - <<'EOF'\ndon't\nEOF", "echo a\\\\\ngit push",
+                             "echo it's; git \\\n push", "git com\\\nmit -m x")):
+        sd, t = owed(f"b2-{i}")
+        p = run(bash(cmd, transcript=t), sd)
+        check(f"B2. `{cmd}` is denied while security-audit is owed, naming the file",
+              p.returncode == 2 and "security-audit" in p.stderr
+              and "sessions_controller.rb" in p.stderr, f"rc={p.returncode} {p.stderr[:200]}")
+
+    for i, cmd in enumerate(("git status", "git log --grep commit", "echo 'git commit'",
+                             "gh pr view 3", "git diff && git log", "ls commit push")):
+        sd, t = owed(f"b2b-{i}")
+        p = run(bash(cmd, transcript=t), sd)
+        check(f"B2b. `{cmd}` is not gated", p.returncode == 0, f"rc={p.returncode} {p.stderr[:200]}")
+
+    sd = fresh(td, "b2c")
+    p = run(bash("git commit -m x", transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+    check("B2c. nothing owed: commit allowed", p.returncode == 0, f"rc={p.returncode}")
+
+    sd = fresh(td, "b3")
+    run(post(sec), sd)
+    t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit"], offset=60)
+    p = run(bash("git commit -m x && git push", transcript=t), sd)
+    check("B3. an audit completed after the last edit allows the commit", p.returncode == 0,
+          f"rc={p.returncode} {p.stderr[:200]}")
+
+    sd = fresh(td, "b3b")
+    run(post(sec), sd)
+    t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit"], offset=-3600)
+    p = run(bash("git commit -m x", transcript=t), sd)
+    check("B3b. an audit from before the edit does not", p.returncode == 2, f"rc={p.returncode}")
+
+    sd = fresh(td, "b3c")
+    run(post(sec), sd)
+    t = forked_transcript(os.path.join(sd, "t.jsonl"), None)
+    p = run(bash("git commit -m x", transcript=t), sd)
+    check("B3c. a forked audit still in flight does not allow the commit", p.returncode == 2,
+          f"rc={p.returncode}")
+
+    sd = fresh(td, "b4")
+    run(post(AUTH), sd)
+    p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+    check("B4. a sensitive file outside any repo: Stop still blocks",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+
+    sd = fresh(td, "b4b")
+    run(post(AUTH), sd)
+    run(post(sec), sd)
+    p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+    check("B4b. an outside edit followed by an in-repo one: Stop still blocks",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+
+    sd = fresh(td, "b4c")
+    run(post(AUTH), sd)
+    t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit"], offset=1)
+    time.sleep(2.1)   # the in-repo edit lands after the audit's whole-second stamp
+    run(post(sec), sd)
+    p = run(stop(transcript=t), sd)
+    check("B4c. the outside edit audited, a later in-repo edit owed: Stop only reminds",
+          p.returncode == 0 and "security-audit" in p.stdout, f"rc={p.returncode} {p.stderr[:200]}")
+    p = run(bash("git commit -m x", transcript=t), sd)
+    check("B4d. and the commit is denied", p.returncode == 2, f"rc={p.returncode}")
+
+    with open(os.path.join(repo, ".gitignore"), "w") as f:
+        f.write(".env\n")
+    sd, t = owed("b4f", os.path.join(repo, ".env"))
+    p = run(stop(transcript=t), sd)
+    check("B4f. a gitignored sensitive file in a repo never reaches a commit: Stop still blocks",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode} {p.stdout[:120]}")
+
+    marker = os.path.join(td, "fsmonitor-ran")
+    subprocess.run(["git", "-C", repo, "config", "core.fsmonitor", f"touch {marker}; false"],
+                   capture_output=True, timeout=20)
+    owed("b4g")
+    subprocess.run(["git", "-C", repo, "config", "--unset", "core.fsmonitor"],
+                   capture_output=True, timeout=20)
+    check("B4g. the ignore check does not run a repo-configured fsmonitor command",
+          not os.path.exists(marker), "the planted fsmonitor command ran")
+
+    sd, t = owed("b4e")
+    st = os.path.join(sd, "s1.json")
+    with open(st) as f:
+        s = json.load(f)
+    del s["owed"]["security-audit"]["outside_ts"]   # a state file written before this change
+    with open(st, "w") as f:
+        json.dump(s, f)
+    p = run(stop(transcript=t), sd)
+    check("B4e. an owed entry from before outside_ts existed still blocks at Stop",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+
+    sd, t = owed("b5a")
+    open(os.path.join(sd, "s1.skip.security-audit"), "w").close()
+    a = run(bash("git commit -m x", transcript=t), sd).returncode
+    sd, t = owed("b5b")
+    open(os.path.join(sd, "s1.skip"), "w").close()
+    b = run(bash("git commit -m x", transcript=t), sd).returncode
+    check("B5. a per-skill or global silencer allows the commit", (a, b) == (0, 0), f"{a} {b}")
+
+    sd, t = owed("b5c")
+    sk = os.path.join(sd, "s1.skip.security-audit")
+    open(sk, "w").close()
+    age(sk, SKIP_TTL + 600)
+    p = run(bash("git commit -m x", transcript=t), sd)
+    check("B5c. an expired silencer: denied, and the refusal says it expired, with no recipe",
+          p.returncode == 2 and "expired" in p.stderr.lower() and ".skip" not in p.stderr
+          and "ask the human" in p.stderr.lower(), p.stderr[:300])
+
+    sd, t = owed("b5d")
+    codes = [run(bash("git commit -m x", transcript=t), sd).returncode for _ in range(4)]
+    check("B5d. the commit gate releases after MAX_BLOCKS refusals", codes[:2] == [2, 2]
+          and codes[-1] == 0, f"{codes}")
+
+    sd = fresh(td, "b5g")
+    run(post(mig), sd)
+    run(post(sec), sd)
+    t = transcript_with(os.path.join(sd, "t.jsonl"))
+    stops = [run(stop(transcript=t), sd).returncode for _ in range(3)]
+    commits = [run(bash("git commit -m x", transcript=t), sd).returncode for _ in range(3)]
+    check("B5g. Stop and the commit gate each have their own MAX_BLOCKS budget",
+          stops == [2, 2, 0] and commits == [2, 2, 0], f"stops={stops} commits={commits}")
+
+    sd, t = owed("b5h")
+    start = time.time()
+    p = run(bash("git commit -m x", transcript=t), sd, env={"CLAUDE_AUDIT_RETRY_SECONDS": "3"})
+    check("B5h. the commit gate refuses without the Stop re-read wait",
+          p.returncode == 2 and time.time() - start < 2.5, f"rc={p.returncode} {time.time() - start:.2f}s")
+
+    sd, t = owed("b5e")
+    with open(os.path.join(sd, "s1.json"), "w") as f:
+        f.write("{ corrupt")
+    p1 = run(bash("git commit -m x", transcript=t), sd)
+    sd, t = owed("b5f")
+    p2 = run(dict(bash("git commit", transcript=t), tool_input="git commit"), sd)
+    p3 = run(dict(bash("x", transcript=t), tool_input={"command": ["git", "commit"]}), sd)
+    p4 = run(bash("echo 'unterminated", transcript=t), sd)
+    check("B5e. fails open: corrupt state, a malformed tool_input or an unparseable ungated command",
+          [p.returncode for p in (p1, p2, p3, p4)] == [0, 0, 0, 0],
+          str([p.returncode for p in (p1, p2, p3, p4)]))
+
+    sd, t = owed("b6", mig)
+    p = run(stop(transcript=t), sd)
+    check("B6. data-integrity owed in a repo: Stop still blocks",
+          p.returncode == 2 and "data-integrity" in p.stderr and "migration-safety" in p.stderr,
+          f"rc={p.returncode} {p.stderr[:200]}")
+    p = run(bash("git commit -m x", transcript=t), sd)
+    check("B6b. and it is not moved to the commit", p.returncode == 0, f"rc={p.returncode}")
+
+
+def checkout_cases(td):
+    """An owed security-audit is kept per checkout too, so /clear (a new session id in the same
+    checkout) does not drop it. The checkout is found from the payload's `cwd`."""
+    def ledger_files(sd):
+        d = os.path.join(sd, "checkouts")
+        return [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".json")] if os.path.isdir(d) else []
+
+    repo = mkrepo(td, "ledger-a")
+    other = mkrepo(td, "ledger-b")
+    sec = os.path.join(repo, "app/controllers/sessions_controller.rb")
+
+    def commit(sd, session, cwd=repo, audits=(), offset=60):
+        t = transcript_with(os.path.join(sd, f"{session}.jsonl"), audits, offset=offset)
+        return run(at(bash("git commit -m x", session=session, transcript=t), cwd), sd)
+
+    sd = fresh(td, "c1")
+    run(post(sec, session="s1"), sd)
+    p = commit(sd, "s2")
+    check("C1. after /clear, a commit in the same checkout is still refused, naming the file",
+          p.returncode == 2 and "security-audit" in p.stderr and "sessions_controller.rb" in p.stderr,
+          f"rc={p.returncode} {p.stderr[:200]}")
+
+    sd = fresh(td, "c2")
+    run(post(sec, session="s1"), sd)
+    a = commit(sd, "s2", audits=["security-audit"]).returncode
+    b = commit(sd, "s3").returncode
+    check("C2. an audit in the new session allows the commit and pays the debt off for good",
+          (a, b) == (0, 0), f"{a} {b}")
+
+    sd = fresh(td, "c3")
+    run(post(sec, session="s1"), sd)
+    t = transcript_with(os.path.join(sd, "s1.jsonl"), ["security-audit"])
+    run(at(stop(session="s1", transcript=t), repo), sd)
+    p = commit(sd, "s2")
+    check("C3. an audit the old session ran, seen at its Stop, pays the debt off",
+          p.returncode == 0, f"rc={p.returncode} {p.stderr[:200]}")
+
+    sd = fresh(td, "c4")
+    run(post(sec, session="s1"), sd)
+    t = transcript_with(os.path.join(sd, "s2.jsonl"))
+    p = run(at(stop(session="s2", transcript=t), repo), sd)
+    check("C4. the new session's Stop only reminds about the checkout's debt",
+          p.returncode == 0 and "security-audit" in p.stdout, f"rc={p.returncode} {p.stdout[:200]}")
+
+    sd = fresh(td, "c5")
+    run(post(sec, session="s1"), sd)
+    p = commit(sd, "s2", cwd=other)
+    check("C5. another checkout is not refused for this one's debt", p.returncode == 0,
+          f"rc={p.returncode} {p.stderr[:200]}")
+
+    with open(os.path.join(repo, ".gitignore"), "w") as f:
+        f.write(".env\n")
+    sd = fresh(td, "c6")
+    run(post(os.path.join(repo, ".env"), session="s1"), sd)
+    run(post(AUTH, session="s1"), sd)
+    check("C6. a gitignored edit or one outside any checkout writes no checkout file",
+          not ledger_files(sd), str(ledger_files(sd)))
+
+    sd = fresh(td, "c7")
+    run(post(sec, session="s1"), sd)
+    paid = commit(sd, "s2", audits=["security-audit"], offset=1).returncode
+    time.sleep(2.1)   # the new edit lands after the audit's whole-second stamp
+    run(post(sec, session="s4"), sd)
+    p = commit(sd, "s3")
+    check("C7. a new edit after the debt was paid owes the audit again",
+          paid == 0 and p.returncode == 2 and "security-audit" in p.stderr,
+          f"paid={paid} rc={p.returncode}")
+
+    sd = fresh(td, "c9")
+    run(at(post(sec, session="s1"), other), sd)   # edited from another checkout's cwd
+    t = transcript_with(os.path.join(sd, "s1.jsonl"), ["security-audit"])
+    run(at(stop(session="s1", transcript=t), other), sd)
+    p = commit(sd, "s2")
+    check("C9. an audit seen from another cwd pays off the checkout the session edited",
+          p.returncode == 0, f"rc={p.returncode} {p.stderr[:200]}")
+
+    sd = fresh(td, "c10")
+    run(post(sec, session="s1"), sd)
+    st = os.path.join(sd, "s1.json")
+    with open(st) as f:
+        s = json.load(f)
+    e = s["owed"]["security-audit"]
+    del e["outside_ts"]   # a state file written before outside_ts existed, older than the ledger
+    e["ts"] -= 100
+    with open(st, "w") as f:
+        json.dump(s, f)
+    p = run(at(stop(session="s1", transcript=transcript_with(os.path.join(sd, "s1.jsonl"))), repo), sd)
+    check("C10. a merged ledger entry keeps a legacy entry's block at Stop",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+    t = transcript_with(os.path.join(sd, "s1.jsonl"), ["security-audit"], offset=-50)
+    p = run(at(stop(session="s1", transcript=t), repo), sd)
+    check("C10b. an audit after the legacy edit, before the checkout's: Stop only reminds",
+          p.returncode == 0 and "security-audit" in p.stdout, f"rc={p.returncode} {p.stderr[:200]}")
+
+    for i, bad in enumerate((None, {"security-audit": {"ts": "x", "files": []}})):
+        sd = fresh(td, f"c11-{i}")
+        run(post(sec, session="s1"), sd)
+        with open(os.path.join(sd, "s1.json"), "w") as f:
+            json.dump({"owed": bad}, f)
+        p = commit(sd, "s1")
+        check(f"C11-{i}. malformed session state does not drop the checkout's debt",
+              p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+
+    for i, extra in enumerate(({"ledgers": [{}]}, {"commit_blocks": "x"})):
+        sd = fresh(td, f"c12-{i}")
+        run(post(sec, session="s1"), sd)
+        st = os.path.join(sd, "s1.json")
+        with open(st) as f:
+            s = json.load(f)
+        s.update(extra)
+        with open(st, "w") as f:
+            json.dump(s, f)
+        stop_p = run(at(stop(session="s1", transcript=transcript_with(
+            os.path.join(sd, "s1.jsonl"))), repo), sd)
+        p = commit(sd, "s1")
+        check(f"C12-{i}. malformed {list(extra)[0]} in session state does not drop the debt, "
+              "and Stop still reminds",
+              p.returncode == 2 and "security-audit" in p.stderr and "security-audit" in stop_p.stdout,
+              f"rc={p.returncode} stop={stop_p.stdout[:120]}")
+
+    sd = fresh(td, "c12-2")
+    run(post(AUTH, session="s1"), sd)   # outside any checkout: Stop blocks
+    st = os.path.join(sd, "s1.json")
+    with open(st) as f:
+        s = json.load(f)
+    s["blocks"] = "x"
+    with open(st, "w") as f:
+        json.dump(s, f)
+    p = run(stop(session="s1", transcript=transcript_with(os.path.join(sd, "s1.jsonl"))), sd)
+    check("C12-2. a malformed Stop counter does not release the Stop gate",
+          p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
+
+    sd = fresh(td, "c8")
+    run(post(sec, session="s1"), sd)
+    ledgers = ledger_files(sd)
+    for f in ledgers:
+        with open(f, "w") as fh:
+            fh.write("{ corrupt")
+    p = commit(sd, "s2")
+    check("C8. a corrupt checkout file fails open", len(ledgers) == 1 and p.returncode == 0,
+          f"ledgers={ledgers} rc={p.returncode}")
 
 
 def main():
@@ -836,13 +1178,13 @@ def main():
 
         sd = fresh(td, "m1")
         p = run(post(os.path.join(repo_on_branch, "claude/hooks/no-commit-on-red.py")), sd)
-        p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+        p = stop_and_commit(sd)
         check("M1. a keyword in the CHECKOUT path owes nothing",
               "security-audit" not in p.stderr, p.stderr[:200])
 
         sd = fresh(td, "m2")
         run(post(os.path.join(repo_on_branch, "docs/notes-about-guard.md")), sd)
-        p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+        p = stop_and_commit(sd)
         check("M2. prose whose own name carries a keyword owes nothing",
               "security-audit" not in p.stderr, p.stderr[:200])
 
@@ -850,13 +1192,13 @@ def main():
         # DIRECTORIES rather than filenames.
         sd = fresh(td, "m3")
         run(post(os.path.join(repo_on_branch, "app/controllers/sessions_controller.rb")), sd)
-        p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+        p = stop_and_commit(sd)
         check("M3. real auth code still owes security-audit",
               "security-audit" in p.stderr, p.stderr[:200])
 
         sd = fresh(td, "m4")
         run(post(os.path.join(repo_on_branch, "app/controllers/auth/create.rb")), sd)
-        p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+        p = stop_and_commit(sd)
         check("M4. a keyword in a DIRECTORY inside the repo still counts",
               "security-audit" in p.stderr, p.stderr[:200])
 
@@ -907,7 +1249,7 @@ def main():
         # `token.txt` owed a blocking audit on its basename before this change.
         sd = fresh(td, "m12")
         run(post(os.path.join(repo_on_branch, "docs/credentials.txt")), sd)
-        p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
+        p = stop_and_commit(sd)
         check("M12. a .txt with a security keyword still owes security-audit",
               "security-audit" in p.stderr, p.stderr[:200])
 
@@ -1144,6 +1486,8 @@ def main():
         check("B9c. audit-guard has exactly one refusal call site (both branches above drive it)",
               len(sites) == 1, str(sites))
 
+        commit_gate_cases(td)
+        checkout_cases(td)
         retry_cases(td)
         transcript_cases(td)
         settings_sourced_cases(td)

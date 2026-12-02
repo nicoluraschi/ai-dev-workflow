@@ -335,7 +335,7 @@ downgrading `security-audit`, and the same holds for the other audits.
   flag any drift.
 - **For any change that touches UI files**, invoke `ui-review` in review mode *here*, before the
   review phase. This is not optional — UI regressions are caught here, by measurement, not by
-  eye in review.
+  eye in review. Ask it for blockers and majors only (`ui-review` step 5), as the light lane does.
 - For frontend changes, also drive the affected screen — in the same `ui-reviewer` launch as
   `ui-review`, never with screenshots in this session — and report what you observed,
   not just that tests pass. Put the observable UI criteria and their drive steps in that brief,
@@ -435,8 +435,10 @@ own commit.
   tier's level) — not the whole diff again. A rename, a test added, or a comment needs no
   re-review. There is no round 3: fix round 2's accepted findings without reviewing them again. A
   correctness bug you cannot fix with confidence goes to the human at the checkpoint below;
-  anything else left goes to the PR's **Deferred** section. The cap is on `/code-review` only — a fixed hunk
-  still gets its security re-audit, and a 🔴 Critical still blocks.
+  anything else left goes to the PR's **Deferred** section. The cap is on `/code-review` only. Every fixed
+  hunk still gets a security re-audit (its triage decides NARROW): one delta per fix batch, started after
+  the batch's last fix, not one per fix. Its rounds follow `security-audit`'s *Re-audits converge*
+  rule, and a 🔴 Critical still blocks.
 - **Related tests between rounds, the full suite once at the end.** While fixing, run only the
   tests for the files a fix touched. Never start the full suite while a review is running or its
   fixes are pending: a run that predates the last fix is spent. After the last fix, if any fix

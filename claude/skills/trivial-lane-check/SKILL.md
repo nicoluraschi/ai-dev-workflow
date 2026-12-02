@@ -167,11 +167,7 @@ After the four checks, the light lane always runs, in order:
    the repo's `verify` recipe (UI criteria already driven in check 3's launch, or in one launch of
    their own when the diff has no UI files), at most 3 criteria, and offers to draft a recipe when
    the repo has none. Report it as a `Verify` line.
-2. `security-audit` **IMPL phase** on the diff (5s). It runs in a fresh fork that sees only its
-   args: pass the phase, the repo path and diff command (`git diff main` for uncommitted work), the acceptance criteria, any decision
-   agreed only in chat, and on a re-audit the previous findings (its *Inputs* table). Relay its
-   return verbatim. Its triage decides NARROW or FULL; a 🔴 Critical blocks, as everywhere.
-3. **Review, then triage it by hand** with `receiving-code-review` (fix now / defer / reject),
+2. **Review, then triage it by hand** with `receiving-code-review` (fix now / defer / reject),
    fixing inline before any next round — at most two rounds:
    ```
    /code-review medium --max-findings 5          # routine
@@ -180,8 +176,17 @@ After the four checks, the light lane always runs, in order:
    Always name both flags: they are sticky. **Two rounds, then stop:** round 2 re-reviews only
    the hunks a round-1 logic fix changed, and there is no round 3 — fix round 2's accepted
    findings without reviewing them again. A correctness bug you cannot fix with confidence goes
-   to the human before the PR is opened; anything else left goes to its **Deferred** section. The cap is on
-   `/code-review` only — a fixed hunk still gets its 5s re-audit, and a 🔴 Critical still blocks.
+   to the human before the PR is opened; anything else left goes to its **Deferred** section.
+3. `security-audit` **IMPL phase** on the final diff (5s), after the review fixes, so one audit
+   covers them instead of one per fix. It runs in a fresh fork that sees only its
+   args: pass the phase, the repo path and diff command (`git diff main` for uncommitted work), the acceptance criteria, any decision
+   agreed only in chat, and on a re-audit the previous findings (its *Inputs* table). Relay its
+   return verbatim. Its triage decides NARROW or FULL; a 🔴 Critical blocks, as everywhere.
+   Re-audits follow its *Re-audits converge* rule: from round 2 only Critical/High are fixed and
+   re-audited, the rest goes to **Deferred**; a 4th round needs the human. A 5s fix that changes
+   logic gets one `/code-review` delta scoped to its hunks, the one review past the two-round cap,
+   so no fix reaches the PR unreviewed. Its accepted findings go to the human before the PR is
+   opened, never fixed inline: an edit after the last audit would owe another one.
 4. **Related tests between rounds, the full suite once at the end.** While fixing, run only the
    tests for the files a fix touched. Never start the full suite while a review is running or its
    fixes are pending: a run that predates the last fix is spent. After the last fix, if any fix

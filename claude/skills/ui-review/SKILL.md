@@ -126,7 +126,7 @@ Output a table, ordered by impact, then one sentence naming the single change wi
   - `blocker`: a changed flow cannot be completed or read (an unreachable state, a keyboard trap, content hidden by overflow at 360px, body text contrast below 4.5:1).
   - `major`: any other failed objective check from step 2 (target size, labels, a value not in the contract, a missing loading/empty/error state).
   - `minor`: the subjective pass and labelled preferences.
-- **Blockers and majors only**, when the caller asks for it (the light lane does): leave out the `minor` rows, end the table with `Minors omitted: <n>`, and draw step 4's top three from the rows reported. With only minors, the report is the 🟢 line plus that count.
+- **Blockers and majors only**, when the caller asks for it (the light lane and feature-workflow phase 5 do): leave out the `minor` rows, end the table with `Minors omitted: <n>`, and draw step 4's top three from the rows reported. With only minors, the report is the 🟢 line plus that count.
 - **Evidence** is a measured value or a screenshot reference, never "it feels cluttered."
 - **Why it matters** names the rule or the user consequence. If neither can be named, the finding is taste — drop it or label it explicitly as a preference.
 - Cap the report at **8 findings**. A list of thirty gets ignored. If there are more, say how many were left out and why these eight came first.

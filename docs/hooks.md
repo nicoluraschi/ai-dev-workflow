@@ -152,7 +152,16 @@ Bash writes are detected, not blocked, by `uncommitted-on-main.py` (Stop hook).
   else the 2s default. Residual: forged rows. An appended inline Skill row or `<task-notification>`
   row makes an audit count, and a notice has no provenance to check; `gate-state-guard.py` denies the
   agent's own transcript writes, but a row written by an opaque script, and a notice without
-  provenance, still count. It releases after two refusals, and each gate is silenced on
+  provenance, still count. Inside a git checkout an owed `security-audit` refuses `git commit`,
+  `git push` and `gh pr create` (also after `&&`, `;` or `|`) instead of the turn end, where it
+  only reminds; an edit outside any checkout, `data-integrity` and `migration-safety` still block
+  at Stop. That owed `security-audit` is also kept per checkout (`$STATE/checkouts/`, keyed by
+  the checkout root), so a `/clear` does not drop it: the next session's commit from that checkout
+  (the payload's `cwd`) is still refused, until an audit after the last edit shows in a transcript
+  read at a commit or a Stop there, or in the session that made the edit. Residuals: a commit
+  aimed at another checkout from a different `cwd` sees only its own session's debt; an audit is
+  matched by time, not by file, so two sessions in one checkout (against the one-session-per-
+  worktree rule) pay each other's debt. Stop and the commit gate each release after two refusals of their own, and each gate is silenced on
   its own, never all at once, with a silencer that expires after 4h. A repo whose domain collides
   with a keyword (a `ReadingSession` model vs `session`) lists per-skill terms to ignore in a
   tracked `.claude/audit-guard.json`: `{"ignore": {"security-audit": ["reading_session"]}}`.

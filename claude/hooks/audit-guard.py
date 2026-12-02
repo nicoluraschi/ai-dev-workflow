@@ -10,6 +10,14 @@ Two enforcement levels, matched to how precise the trigger signal is:
 
   block    A path signal that is unambiguous (a migration, an auth controller). The Stop
            hook refuses to end the turn until the skill has run. Highest cost if missed.
+           security-audit is the exception inside a git checkout: there PreToolUse refuses
+           `git commit`, `git push` and `gh pr create` instead, and Stop only reminds, so a
+           multi-turn fix session pays one audit per commit batch, not one per turn. An edit
+           outside any checkout has no commit to gate, so Stop still blocks on it. That debt is
+           kept per checkout as well as per session (ledger_path), so a /clear -- a new session id
+           in the same checkout -- does not drop it; it is paid off by an audit run after the
+           checkout's last edit, seen at a commit or Stop whose `cwd` is in that checkout or in
+           the session that made the edit.
   notify   A content heuristic that can be wrong (a query near a loop). Injects context
            at PostToolUse so the agent is told every time, but never holds the turn
            hostage — a false positive you cannot dismiss is how a gate dies.
@@ -47,14 +55,17 @@ hours across a session boundary nobody noticed. The file now ages out after
 SKIP_TTL_SECONDS and is deleted, so a gate turned off on purpose comes back on its own.
 Re-touch the file if you genuinely still want it off; that is a decision, not an oversight.
 """
+import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from datetime import datetime
@@ -312,6 +323,18 @@ def locate(fp):
         return None, fp
 
 
+def git_ignored(fp):
+    """True when git ignores `fp` (a `.env`, a key): it never reaches a commit. Errs toward True,
+    which keeps the Stop block."""
+    try:
+        # check-ignore reads the index, which runs a repo-configured fsmonitor command: never here.
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", os.path.dirname(fp),
+                               "check-ignore", "-q", fp],
+                              capture_output=True, timeout=5).returncode != 1
+    except Exception:
+        return True
+
+
 def load_ignores(root):
     """{skill: [term, ...]} from <root>/.claude/audit-guard.json, lowercased.
 
@@ -399,6 +422,52 @@ def save_state(session, s):
     with open(tmp, "w") as f:
         json.dump(s, f)
     os.replace(tmp, state_path(session))
+
+
+def ledger_key(root):
+    return hashlib.sha256(os.path.realpath(root).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def ledger_path(key):
+    """The checkout's own record of owed COMMIT_GATED skills, by ledger_key. Session state dies with
+    /clear (a new session id); this outlives it. A subdirectory, so no session id can name the same
+    file. A key that is not 16 hex digits (read back from session state) names no file."""
+    if not re.fullmatch(r"[0-9a-f]{16}", str(key)):
+        raise ValueError("bad ledger key")
+    d = os.path.join(state_dir(), "checkouts")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"{key}.json")
+
+
+def load_ledger(path):
+    """{skill: entry} for the COMMIT_GATED skills a checkout owes; anything malformed is none."""
+    try:
+        with open(path) as f:
+            raw = json.load(f)
+        return {sk: e for sk, e in raw.items() if sk in COMMIT_GATED and isinstance(e, dict)
+                and isinstance(e.get("ts"), (int, float)) and isinstance(e.get("files"), list)}
+    except Exception:
+        return {}
+
+
+def update_ledger(path, change):
+    """Rewrite a checkout's ledger as change(current) under an exclusive lock, with a temp file of
+    its own: an edit's hook and a commit's or Stop's hook can run at once, and an unlocked
+    read-modify-write, or a shared temp name, lost or corrupted the other's entry."""
+    with open(path + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        new = change(load_ledger(path))
+        if new is None:
+            return
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            json.dump(new, f)
+        os.replace(tmp, path)
+
+
+def checkout_of(cwd):
+    """The checkout root `cwd` is in, else None. An empty cwd is none: `git -C ''` is the hook's own."""
+    return locate(cwd)[0] if isinstance(cwd, str) and cwd else None
 
 
 # A `context: fork` skill (security-audit) runs in the background: its tool_result only says it
@@ -590,8 +659,9 @@ def handle_post_tool_use(data):
     s = load_state(session) or {}
     owed = s.get("owed") if isinstance(s.get("owed"), dict) else {}
 
-    notify_now = []
+    notify_now, ledgered = [], []
     root, rel = locate(fp)   # resolved ONCE, not per requirement
+    unshipped = None         # outside any checkout, or gitignored there: no commit will gate it
     ignores = load_ignores(root)
     for req in REQUIREMENTS:
         if not matches(req, fp, text, tool, rel, ignores.get(req["skill"], ()), changed):
@@ -602,19 +672,45 @@ def handle_post_tool_use(data):
         entry = owed.get(skill) or {"files": []}
         base = os.path.basename(fp)
         files = [f for f in entry.get("files", []) if f != base] + [base]
-        owed[skill] = {"ts": time.time(), "files": files[-10:],
-                       "why": req["why"], "enforce": req["enforce"]}
+        now = time.time()
+        if unshipped is None:
+            unshipped = root is None or git_ignored(fp)
+        # The last edit no commit will gate (see `unshipped`), so Stop keeps blocking on it.
+        owed[skill] = {"ts": now, "files": files[-10:], "why": req["why"], "enforce": req["enforce"],
+                       "outside_ts": now if unshipped else entry.get("outside_ts")}
+        if skill in COMMIT_GATED and not unshipped:
+            ledgered.append((skill, req["why"], now))
         if req["enforce"] == "notify":
             notify_now.append((skill, req["why"], base))
+
+    if ledgered:   # the session remembers the checkout, to pay it off from any cwd (enforce)
+        key = ledger_key(root)
+        keys = s.get("ledgers") if isinstance(s.get("ledgers"), list) else []
+        s["ledgers"] = ([k for k in keys if k != key] + [key])[-20:]
 
     if owed:
         s["owed"] = owed
         s.setdefault("blocks", 0)
-        s["blocks"] = 0  # a new triggering edit reopens the gate
+        s["blocks"] = s["commit_blocks"] = 0  # a new triggering edit reopens both gates
         try:
             save_state(session, s)
         except Exception:
             allow()
+
+    if ledgered:   # the checkout owes it too, so a /clear does not drop it
+        base = os.path.basename(fp)
+
+        def record(led):
+            for skill, why, now in ledgered:
+                prev = [f for f in (led.get(skill) or {}).get("files", []) if f != base]
+                led[skill] = {"ts": now, "files": (prev + [base])[-10:], "why": why,
+                              "enforce": "block"}
+            return led
+
+        try:
+            update_ledger(ledger_path(key), record)
+        except Exception:
+            pass
 
     if notify_now:
         lines = [f"`{sk}` — {why} (`{base}`)" for sk, why, base in notify_now]
@@ -629,47 +725,213 @@ def handle_post_tool_use(data):
     allow()
 
 
+# Inside a checkout, these skills are owed before the change leaves the worktree, not at every turn
+# end: a multi-turn fix session paid one audit per turn. Stop only reminds about them there.
+COMMIT_GATED = ("security-audit",)
+# (program, words after its options) for the commands that carry a change out of the worktree.
+GATED_COMMANDS = (("git", ("commit",)), ("git", ("push",)), ("gh", ("pr", "create")))
+ASSIGN_RE = re.compile(r"^[A-Za-z_]\w*=")
+# Each program's options that take the next word as their value, so it is not read as the command.
+VALUE_OPTS = {"git": ("-c", "-C", "--git-dir", "--work-tree", "--namespace"), "gh": ("-R", "--repo")}
+# Words that run the rest of the segment as a command: {wrapper: its options that take a value}.
+# `timeout` also takes one positional word, its duration.
+WRAPPERS = {"env": ("-u", "-S"), "command": (), "sudo": ("-u", "-g"), "nohup": (), "time": (),
+            "exec": (), "xargs": ("-n", "-I"), "nice": ("-n",), "timeout": ("-s", "-k")}
+# Shell words that open a segment before its command (`{ git push; }`, `then git push`).
+RESERVED = ("{", "}", "!", "if", "then", "else", "elif", "do", "while", "until")
+SHELLS = ("sh", "bash", "zsh", "dash")
+# A newline after an odd run of backslashes: `\\` before it is a literal backslash, not a join.
+CONTINUATION_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
+FALLBACK_RE = re.compile(r"\bgit\b[^;&|\n]*?\b(commit|push)\b|\bgh\b[^;&|\n]*?\bpr\b[^;&|\n]*?\bcreate\b")
+
+
+def words(rest, prog, n):
+    """The first `n` words of `rest` that are not `prog`'s options or their values."""
+    out, i = [], 0
+    while i < len(rest) and len(out) < n:
+        if rest[i].startswith("-"):
+            i += 2 if rest[i] in VALUE_OPTS.get(prog, ()) else 1
+        else:
+            out.append(rest[i])
+            i += 1
+    return tuple(out)
+
+
+def gated_command(cmd, depth=0):
+    """The gated command `cmd` runs, as text ("git commit"), else None. Every segment counts, after
+    `&&`, `||`, `;`, `|`, `&`, a newline or a paren, as does one behind VAR=value, a reserved word
+    (`then`, `do`, `{`), a wrapper (env, sudo, timeout, ...), a path to the program, or inside
+    `sh -c`. A command shlex cannot split (a heredoc holding an apostrophe is valid bash) falls back
+    to a plain search for the words, erring toward refusing. A speed bump, not a parser: `eval` or
+    a script passes, and a heredoc line reading `git push` is refused as if it ran."""
+    joined = CONTINUATION_RE.sub(r"\1", cmd)   # bash deletes backslash-newline, even mid-word
+    try:
+        lex = shlex.shlex(joined.replace("\n", ";"), posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = True
+        lex.commenters = ""   # `a#b` is one word to bash; shlex would drop the rest of the line
+        toks = list(lex)
+    except ValueError:
+        m = FALLBACK_RE.search(joined)
+        return ("git " + m.group(1) if m.group(1) else "gh pr create") if m else None
+    segs, cur = [], []
+    for t in toks:
+        if t and all(c in ";&|()" for c in t):
+            segs.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    segs.append(cur)
+    for seg in segs:
+        while seg:
+            head = os.path.basename(seg[0])
+            if ASSIGN_RE.match(seg[0]) or seg[0] in RESERVED:
+                seg = seg[1:]
+            elif head in WRAPPERS:
+                seg = seg[1:]
+                while seg and seg[0].startswith("-"):
+                    seg = seg[2:] if seg[0] in WRAPPERS[head] else seg[1:]
+                if head == "timeout":
+                    seg = seg[1:]
+            else:
+                break
+        if not seg:
+            continue
+        prog, rest = os.path.basename(seg[0]), seg[1:]
+        if prog in SHELLS:
+            script = next((rest[j + 1] for j, t in enumerate(rest[:-1])
+                           if t.startswith("-") and not t.startswith("--") and "c" in t), None)
+            hit = gated_command(script, depth + 1) if script and depth < 3 else None
+            if hit:
+                return hit
+            continue
+        for want, sub in GATED_COMMANDS:
+            if prog == want and words(rest, prog, len(sub)) == sub:
+                return " ".join((want,) + sub)
+    return None
+
+
+def pending(data, s, session, last, at_commit):
+    """(outstanding, advisory, reminders, transcript size or None, whether the transcript could
+    vouch, {skill: latest completed run}). A transcript that cannot vouch holds no audit at all.
+
+    At a commit only COMMIT_GATED skills are checked, and a fork still in flight is no audit yet.
+    At Stop a COMMIT_GATED skill blocks only for an edit made outside any checkout since its last
+    run (an entry from before `outside_ts` existed counts as outside); otherwise it is a reminder."""
+    try:
+        done, inflight, size = audits_from(data.get("transcript_path") or "", last)
+        vouches = True
+    except Unverifiable as e:
+        done, inflight, size, vouches = {}, {}, e.size, False
+    outstanding, advisory, reminders = [], [], []
+    for skill, e in s["owed"].items():
+        if at_commit and skill not in COMMIT_GATED:
+            continue
+        if silenced(session, skill):
+            continue
+        ran = done.get(skill, -1)
+
+        def covered(ts):
+            # At Stop, a fork launched after the edit and not yet finished: its notice wakes the
+            # session, and the Stop that follows checks it again. Blocking now invites a rerun.
+            return ran >= ts or (not at_commit and inflight.get(skill, -1) >= ts)
+
+        if covered(float(e.get("ts", 0))):
+            continue
+        if e.get("enforce") == "notify":
+            advisory.append((skill, e))
+        elif at_commit or skill not in COMMIT_GATED:
+            outstanding.append((skill, e))
+        else:
+            cut = e["outside_ts"] if "outside_ts" in e else e.get("ts", 0)
+            (outstanding if cut is not None and not covered(float(cut)) else reminders).append((skill, e))
+    return outstanding, advisory, reminders, size, vouches, done
+
+
+def handle_pre_tool_use(data):
+    ti = data.get("tool_input")
+    cmd = ti.get("command") if data.get("tool_name") == "Bash" and isinstance(ti, dict) else None
+    which = gated_command(cmd) if isinstance(cmd, str) else None
+    if which:
+        enforce(data, which)
+    allow()
+
+
 def handle_stop(data):
+    enforce(data, None)
+
+
+def enforce(data, command):
+    """Refuse the Stop (`command` None) or the gated `command` while a skill is outstanding."""
     session = safe_session(data.get("session_id"))
     s = load_state(session)
-    if not s or not isinstance(s.get("owed"), dict) or not s["owed"]:
+    try:   # the checkout's debt, which a /clear does not drop
+        root = checkout_of(data.get("cwd"))
+        here = ledger_key(root) if root else None
+        led = load_ledger(ledger_path(here)) if here else {}
+    except Exception:
+        here, led = None, {}
+    if s is None and led:
+        s = {}
+    if s is None:
         allow()
+    owed = dict(s["owed"]) if isinstance(s.get("owed"), dict) else {}
+    for skill, e in led.items():   # merged for this check only, never into the session's state
+        cur = owed.get(skill)
+        try:   # a malformed session entry is none: the checkout's own entry still gates
+            cur_ts = float(cur.get("ts", 0))
+            cur_files = [f for f in cur.get("files", []) if isinstance(f, str)]
+        except Exception:
+            cur, cur_ts, cur_files = None, None, []
+        files = ([f for f in cur_files if f not in e["files"]] + e["files"])[-10:]
+        if cur and cur_ts >= e["ts"]:
+            owed[skill] = dict(cur, files=files)
+        else:   # the cut from the session only: the checkout records no outside edit
+            owed[skill] = dict(e, files=files, outside_ts=None)
+            if cur:   # an entry from before outside_ts existed is cut at its own edit
+                owed[skill]["outside_ts"] = cur["outside_ts"] if "outside_ts" in cur else cur_ts
+    if not owed:
+        allow()
+    view = dict(s, owed=owed)
 
-    blocks = s.get("blocks", 0)
-    if not isinstance(blocks, int) or blocks >= MAX_BLOCKS:
+    at_commit = command is not None
+    # Each refusal point has its own budget: Stop refusals must not release the commit gate.
+    counter = "commit_blocks" if at_commit else "blocks"
+    blocks = s.get(counter, 0)
+    if not isinstance(blocks, int):
+        blocks = 0   # a malformed counter must not release the gate
+    if blocks >= MAX_BLOCKS:
         allow()
 
     last = s.get("tsize") if isinstance(s.get("tsize"), int) else 0
 
-    def pending():
-        """(outstanding, advisory, transcript size or None, whether the transcript could vouch). A
-        transcript that cannot vouch counts as holding no audit at all."""
-        try:
-            done, inflight, size = audits_from(data.get("transcript_path") or "", last)
-            vouches = True
-        except Unverifiable as e:
-            done, inflight, size, vouches = {}, {}, e.size, False
-        outstanding, advisory = [], []
-        for skill, e in s["owed"].items():
-            if silenced(session, skill):
-                continue
-            ran = done.get(skill)
-            if ran is not None and ran >= float(e.get("ts", 0)):
-                continue
-            # A fork launched after the edit and not yet finished: its notice wakes the session,
-            # and the Stop that follows checks it again. Blocking now would only invite a rerun.
-            if inflight.get(skill, -1) >= float(e.get("ts", 0)):
-                continue
-            (advisory if e.get("enforce") == "notify" else outstanding).append((skill, e))
-        return outstanding, advisory, size, vouches
-
     try:
-        outstanding, advisory, size, vouches = pending()
-        if outstanding:
+        outstanding, advisory, reminders, size, vouches, done = pending(
+            data, view, session, last, at_commit)
+        # Only Stop waits for a late audit record: a refused commit is simply retried, and the
+        # wait plus a second read must not push the Bash hook chain past its 10s timeout.
+        if outstanding and not at_commit:
             time.sleep(clamp_retry(launch_env("CLAUDE_AUDIT_RETRY_SECONDS")))
-            outstanding, advisory, size, vouches = pending()
+            outstanding, advisory, reminders, size, vouches, done = pending(
+                data, view, session, last, at_commit)
     except Exception:
         allow()  # a bug while checking -> fail open rather than wedge the session
+
+    # A run after a checkout's last edit pays its debt off: this checkout's, and every one this
+    # session edited in from another cwd. A silencer or a fork in flight does not.
+    keys = [k for k in s["ledgers"] if isinstance(k, str)] if isinstance(s.get("ledgers"), list) else []
+
+    def pay(cur):
+        if any(done.get(sk, -1) >= e["ts"] for sk, e in cur.items()):
+            return {sk: e for sk, e in cur.items() if done.get(sk, -1) < e["ts"]}
+        return None   # nothing paid: leave the file alone
+
+    for key in dict.fromkeys(([here] if here else []) + keys):
+        try:
+            lpath = ledger_path(key)
+            if os.path.exists(lpath):
+                update_ledger(lpath, pay)
+        except Exception:
+            pass
 
     if size is not None and size != last:
         s["tsize"] = size   # what the next check must not be shorter than
@@ -679,9 +941,15 @@ def handle_stop(data):
             pass
 
     if not outstanding:
+        commit_blocks = s.get("commit_blocks", 0)
+        if reminders and (not isinstance(commit_blocks, int) or commit_blocks < MAX_BLOCKS):
+            print(json.dumps({"systemMessage": "Reminder: " + ", ".join(
+                f"`{sk}` ({', '.join(e.get('files', [])[:4])})" for sk, e in reminders)
+                + " still owed; run it before git commit, git push or gh pr create, which the "
+                "audit gate refuses meanwhile."}))
         allow()  # notify-tier alone never blocks
 
-    s["blocks"] = blocks + 1
+    s[counter] = blocks + 1
     try:
         save_state(session, s)
     except Exception:
@@ -707,9 +975,11 @@ def handle_stop(data):
         extra += ("\nNote: the session transcript could not be read, is empty, or is shorter than at the "
                   "last check, so no audit in it can be believed.")
     extra += "".join(f"\nNote: {why}." for why in IGNORED)
+    head = (f"Blocked `{command}`: this session changed files that must be audited before they "
+            "leave the worktree.\n" if at_commit else
+            "Blocked: this session made changes that oblige review skills which have not run since.\n")
     block(
-        "Blocked: this session made changes that oblige review skills which have not run since.\n"
-        + "\n".join(lines) + extra +
+        head + "\n".join(lines) + extra +
         "\nRun each skill on the changed code and report its findings. Resolve anything Critical "
         "before finishing. These gates are mandatory by your own rules — not optional."
     )
@@ -729,6 +999,8 @@ def main():
         ev = data.get("hook_event_name", "")
         if ev == "PostToolUse":
             handle_post_tool_use(data)
+        elif ev == "PreToolUse":
+            handle_pre_tool_use(data)
         elif ev == "Stop":
             handle_stop(data)
         allow()
