@@ -181,8 +181,8 @@ A `.md` file is context the agent *tries* to follow; a hook is a guarantee. All 
 | `audit-guard.py` | after edits, before Bash + Stop | Tracks which audits a change owes; ⛔ on path signals (security-audit at commit/push/PR inside a repo), 💬 on content heuristics. Gate env vars (`CLAUDE_*_SKIP`, state dir) count only from the launch environment, never from a settings file |
 | `gh-pr-create-review-reminder.py` | before Bash | Before a PR opens, checks the tier's review ran |
 | `jira-backlog-reminder.py` | prompt submit + before Bash | In a repo with a `Jira:` line: hands `jira-backlog` a ticket named in a prompt, a `gh pr create` and a `ship` |
-| `qa-agent-confirm.py` | before Agent | Turns every `qa` launch into a permission prompt |
-| `qa-agent-readonly.py` | before Bash | Keeps the `qa` agent read-only |
+| `qa-agent-confirm.py` | before Agent | Turns every `qa` launch into a permission prompt; denies it when the project's `.claude/agents/` defines its own agent named `qa` (that agent would run without the read-only hook) |
+| `qa-agent-readonly.py` | before Bash, inside the `qa` agent only (its frontmatter `hooks:`) | Keeps the `qa` agent read-only |
 | `main-context-images.py` | before Read / screenshot | Denies images in the main session; points to `ui-reviewer` |
 | `session-hygiene.py` | prompt submit | Notice when a session runs 500+ messages or 8h+, or 4+ others are active; never blocks |
 | `ruby-session-reminder.py` | before Bash | Surfaces `ruby-version-manager` before the first Ruby command in a Ruby repo |

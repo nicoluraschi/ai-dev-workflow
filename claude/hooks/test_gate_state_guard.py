@@ -511,9 +511,16 @@ def hook_file_cases(td):
     for cmd in (f"cat {main}/hooks/x.py", "grep x ~/.claude/hooks/x.py", "ls ~/.claude/hooks", "cat ~/.claude/CLAUDE.md",
                 f"head -n1 {main}/CLAUDE.md | wc -l", "ls ~/.claude/skills",
                 "python3 ~/.claude/skills/foo/scripts/s.py", "python3 ~/.claude/skills/foo/scripts/s.py x | head -n1",
-                f"rm {main}/hooks-old/x.py", f"cp {td}/elsewhere/f.py {td}/elsewhere/g.py"):
+                f"rm {main}/hooks-old/x.py", f"cp {td}/elsewhere/f.py {td}/elsewhere/g.py",
+                "ls -la ~/.claude/hooks 2>&1 | head -150", f"wc -l {main}/hooks/x.py 2>/dev/null | sort -rn",
+                f"python3 {main}/skills/foo/scripts/s.py --help"):
         c, e = run(payload("Bash", command=cmd), home)
         check(f"8. Bash allowed: {cmd.replace(td, '<td>')[:70]}", c == 0 and not e, f"code={c} err={e[:100]}")
+    for cmd in (f"python3 {main}/hooks/x.py", f"cat {main}/hooks/x.py | sort -o {main}/hooks/x.py",
+                f"ls ~/.claude/hooks 2> {main}/hooks/log"):
+        c, e = run(payload("Bash", command=cmd), home)
+        check(f"8. Bash still denied: {cmd.replace(td, '<td>')[:70]}", c == 2 and "a guard hook file" in e,
+              f"code={c} err={e[:100]}")
 
     work = os.path.join(td, "mcp-hook-work"); os.makedirs(work)
     for label, ti in (("a path in the main checkout", {"filePath": os.path.join(main, "hooks", "x.py")}),
@@ -1046,6 +1053,24 @@ def transcripts_cases(td):
     for cmd in (f"python3 /tmp/s.py {t}", f"python3 ~/.claude/skills/x/y.py; rm {t}", f"env python3 ~/.claude/skills/x/y.py {t}"):
         c, e = bash(cmd)
         check(f"18. Bash denied: {cmd.replace(td, '<td>')[:70]}", c == 2, f"code={c} err={e[:100]}")
+
+    # Read forms: an fd duplication or a /dev/null redirect, `sort`/`uniq` as filters, a skill script by
+    # the real path its link resolves to. A redirect to a file, `sort -o` and `uniq`'s output operand
+    # still write, and so are still denied.
+    for cmd in (f"ls {projects} 2>&1 | head", f"grep x {t} 2>/dev/null", f"grep x {t} >/dev/null",
+                f"grep -rho x {projects} --include=*.jsonl | sort | uniq -c | sort -rn",
+                f"cat {t} | sort -u", f"cat {t} | uniq", f'grep -c "" {t}',
+                f"python3 {main}/skills/foo/scripts/s.py ~/.claude/projects"):
+        c, e = bash(cmd)
+        check(f"18. Bash read form allowed: {cmd.replace(td, '<td>')[:70]}", c == 0 and not e, f"code={c} err={e[:100]}")
+    for cmd in (f"grep x {t} 2> {t}", f"grep x {t} | sort -o {t}", f"grep x {t} | sort --output={t}",
+                f"cat {t} | sort -uo {t}", f"cat {t} | uniq - {t}", f"uniq {t} {t}.out", f"cat {t} | xargs rm",
+                f'sort {t} ";" ls -o {t}', f"sort {t} '|' cat -T {p}", f'uniq {t} ";"', f'find {projects} "&&" ls -delete',
+                f'sort "<" -o {t}', f"uniq '<' {t}", f"sort \\< -o {t}", f'sort "<&" -o {t}', f'cat {t} ">" x',
+                f"python3 {main}/skills/foo/scripts/s.py > {t}"):
+        c, e = bash(cmd)
+        check(f"18. Bash write form denied: {cmd.replace(td, '<td>')[:70]}", c == 2 and "gate-state-guard" in e,
+              f"code={c} err={e[:100]}")
 
     # The unparseable-command path knows the class
     c, e = bash(f"echo \"x; rm {t}")

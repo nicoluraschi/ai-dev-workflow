@@ -54,6 +54,23 @@ class MovedTokenizerTests(unittest.TestCase):
                     "find x -exec rm {} +", "PATH=/tmp cat x", "/bin/cat x", "env cat x", "rm x"):
             self.assertFalse(plain(cmd), cmd)
 
+    def test_stderr_and_dev_null_redirects_and_sort_uniq_filters_are_plain_reads(self):
+        def plain(cmd):
+            return sw.plain_read(sw.build_segments(cmd, "/w")[0][0])
+        for cmd in ("ls x 2>&1", "grep x y 2>/dev/null", "cat x >/dev/null", "cat x >&2", "sort -rn",
+                    "sort -u x", "sort -k2 -t, x", "uniq -c", "uniq x"):
+            self.assertTrue(plain(cmd), cmd)
+        for cmd in ("ls x 2> log", "cat x &> log", "cat x >> /dev/null2", "sort -o y x", "sort -uo y x",
+                    "sort --output=y x", "sort --output y x", "sort --compress-program=sh x", "uniq x y",
+                    "uniq - y", "uniq -c x y", "sort --out=y x", "sort --outp y x", "sort --o y x",
+                    "sort --compress=sh x", "sort --c=sh x", "uniq -- x -y", "uniq -- - -z",
+                    "cat x &>2", "cat x &>>2", "uniq x -/../y", "uniq -c x -y", "uniq -- x y", "sort -T d x", "sort -uT d x", "sort --temp=d x"):
+            self.assertFalse(plain(cmd), cmd)
+
+    def test_an_empty_quoted_word_is_a_word_not_a_separator(self):
+        segs = sw.build_segments('grep -c "" /p/a', "/w")[0]
+        self.assertEqual([s.words for s in segs], [["grep", "-c", "", "/p/a"]])
+
 
 class McpWalkTests(TempDir):
     """The MCP path walk (AC 2, 4), moved here from the two guards; plus a scheme-named symlink."""

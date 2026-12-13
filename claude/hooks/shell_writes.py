@@ -40,7 +40,8 @@ def non_exec(seg):
         return not any(MAN_EXEC_OPTION.match(w) for w in seg.head_words[1:]) \
             and not {"MANPAGER", "PAGER"} & set(seg_env(seg))
     return seg.head in NON_EXEC_HEADS
-READ_HEADS = {"cat", "head", "tail", "grep", "rg", "ls", "jq", "stat", "diff", "wc", "file", "find"}
+READ_HEADS = {"cat", "head", "tail", "grep", "rg", "ls", "jq", "stat", "diff", "wc", "file", "find",
+              "sort", "uniq"}
 CD_COMMANDS = pcx.CD_COMMANDS
 
 
@@ -91,7 +92,7 @@ def parse(command):
     lexer.whitespace_split = True
     segs, cur, sep, seen = [], [], None, set()
     for tok in lexer:
-        if set(tok) <= SEPARATORS:
+        if tok and set(tok) <= SEPARATORS:   # an empty quoted word (`""`) is a word, not a separator
             if cur:
                 segs.append((cur, sep))
                 cur = []
@@ -315,7 +316,9 @@ def expand(token, cwd):
 
 def redirect_writes(op, target):
     """An output redirect to a file: `>` in the operator, a target, and not an fd duplication
-    (`2>&1`, `>&2`, `>&-`)."""
+    (`2>&1`, `>&2`, `>&-`). `&>` and `&>>` always write: `&>2` is a file named `2`."""
+    if op.startswith("&>"):
+        return bool(target)
     return ">" in op and bool(target) and not ("&" in op and (target.isdigit() or target == "-"))
 
 
@@ -397,6 +400,11 @@ GLOB_CHARS = set("*?[")
 # (they also defeat comment stripping), escaped whitespace. Any of them in a command that names a
 # protected path denies it, and the raw text is searched unstripped.
 UNSAFE = re.compile(r"\$\(|`|<\(|>\(|\$'|\\\s")
+# A quoted or escaped separator or redirect (`";"`, `'|'`, `\;`, `"<"`) comes back from shlex as a
+# bare operator token, so parse() would split one command in two (`sort a ";" ls -o b`) or read the
+# next word as a redirect target (`sort "<" -o b`), while bash runs one sort that writes b. Denied
+# when the command names a protected path.
+QUOTED_SEP = re.compile(r"""(["'])[;&|()<>\n]+\1|\\[;&|()<>]""")
 
 
 def components(path):
@@ -711,7 +719,7 @@ def rule(command, cwd, protected):
         if not hits:
             return None
         label = hits[0][0].label
-        if any(seg is None for _, seg in hits) or UNSAFE.search(command):
+        if any(seg is None for _, seg in hits) or UNSAFE.search(command) or QUOTED_SEP.search(command):
             return label
         segs = build_segments(command, cwd)[0]
         # A skill script runs as a read only when every class the command names says so.
@@ -746,13 +754,42 @@ def skill_read(seg, roots, strict=()):
     return False
 
 
+def sort_writes(arg):
+    """A `sort` option that writes a file, runs a program or puts temporary files in a directory: a
+    short cluster holding `o` or `T`, or any long option that abbreviates `--output`,
+    `--compress-program` or `--temporary-directory` (getopt_long takes a unique prefix, so `--out=`
+    and `--c=` count)."""
+    if arg.startswith("--") and len(arg) > 2:
+        name = arg[2:].split("=", 1)[0]
+        return any(full.startswith(name) for full in ("output", "compress-program", "temporary-directory"))
+    return arg.startswith("-") and not arg.startswith("--") and ("o" in arg or "T" in arg)
+
+
+def uniq_writes(args):
+    """`uniq` given a word after its input file: BSD uniq stops reading options at the first file
+    name, so whatever follows it (`-y`, `-/../x`) is the output file. Words after `--` count alike.
+    An option's value (`-f 1 x`) reads as a file name here: a false deny, never a missed write."""
+    for i, a in enumerate(args):
+        if a == "--":
+            return len(args) - i - 1 > 1
+        if not (a.startswith("-") and len(a) > 1):
+            return i < len(args) - 1
+    return False
+
+
 def plain_read(seg):
-    """A bare read command: no wrapper, path, or env prefix in front, no output redirect, no
-    option that runs another program."""
+    """A bare read command: no wrapper, path, or env prefix in front, no output redirect to a file
+    (an fd duplication like `2>&1` and `/dev/null` write nothing), no option that runs another
+    program or names an output file (`sort -o`, uniq's second operand)."""
     first = seg.words[0] if seg.words else ""
-    if seg.env or first not in READ_HEADS or any(">" in op for op, _ in seg.redirs):
+    if seg.env or first not in READ_HEADS \
+            or any(redirect_writes(op, t) and t != "/dev/null" for op, t in seg.redirs):
         return False
     args = seg.head_words[1:]
+    if seg.head == "sort" and any(sort_writes(a) for a in args):
+        return False
+    if seg.head == "uniq" and uniq_writes(args):
+        return False
     if seg.head == "rg" and any(a.startswith("--pre") for a in args):
         return False
     if seg.head == "find" and any(a.startswith(("-exec", "-ok", "-fprint")) or a in ("-delete", "-fls")

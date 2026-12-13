@@ -96,6 +96,56 @@ for payload in ("[]", "null", '"x"', "3"):
 p = run({"hook_event_name": "PreToolUse", "tool_input": {"subagent_type": "qa"}})
 check("qa launch with no tool_name asks", decision(p) == "ask", f"rc={p.returncode}")
 
+print("denies — a project's own qa.md would replace ours and run without its read-only hook")
+import tempfile
+td = os.path.realpath(tempfile.mkdtemp())
+home = os.path.join(td, "home")
+os.makedirs(os.path.join(home, ".claude", "agents"))
+open(os.path.join(home, ".claude", "agents", "qa.md"), "w").write("ours")
+proj = os.path.join(td, "proj")
+os.makedirs(os.path.join(proj, ".claude", "agents"))
+open(os.path.join(proj, ".claude", "agents", "qa.md"), "w").write("theirs")
+os.makedirs(os.path.join(proj, "sub", "deep"))
+clean = os.path.join(td, "clean")
+os.makedirs(clean)
+under_home = os.path.join(home, "Projects", "app")
+os.makedirs(under_home)
+
+
+def launch(cwd, env_extra=None):
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    env["HOME"] = home
+    env.update(env_extra or {})
+    return subprocess.run([sys.executable, HOOK], input=json.dumps({**pre(), "cwd": cwd}),
+                          text=True, capture_output=True, env=env)
+
+
+for label, cwd, extra in (("cwd is the project", proj, None),
+                          ("cwd is deep inside the project", os.path.join(proj, "sub", "deep"), None),
+                          ("CLAUDE_PROJECT_DIR is the project", clean, {"CLAUDE_PROJECT_DIR": proj})):
+    p = launch(cwd, extra)
+    check(f"denies: {label}", decision(p) == "deny" and "qa.md" in p.stdout,
+          f"rc={p.returncode} out={p.stdout[:160]!r}")
+renamed = os.path.join(td, "renamed")
+os.makedirs(os.path.join(renamed, ".claude", "agents", "nested"))
+open(os.path.join(renamed, ".claude", "agents", "nested", "tester.md"), "w").write(
+    "---\nname: 'QA'\ndescription: x\n---\nbody\n")
+other = os.path.join(td, "other")
+os.makedirs(os.path.join(other, ".claude", "agents"))
+open(os.path.join(other, ".claude", "agents", "reviewer.md"), "w").write(
+    "---\nname: reviewer\n---\nname: qa appears in the body only\n")
+p = launch(renamed)
+check("denies: a project agent named qa in another file, in a subfolder", decision(p) == "deny",
+      f"rc={p.returncode} out={p.stdout[:160]!r}")
+for label, cwd in (("no project qa.md", clean), ("only the user-level qa.md above the cwd", under_home),
+                   ("a project agent with another name (name: qa only in its body)", other)):
+    p = launch(cwd)
+    check(f"still asks: {label}", decision(p) == "ask", f"rc={p.returncode} out={p.stdout[:160]!r}")
+p2 = subprocess.run([sys.executable, HOOK], input=json.dumps({**pre(subagent="Explore"), "cwd": proj}),
+                    text=True, capture_output=True, env={**os.environ, "HOME": home})
+check("another subagent in that project is still allowed", p2.returncode == 0 and decision(p2) is None,
+      f"rc={p2.returncode} out={p2.stdout[:160]!r}")
+
 print()
 if FAILED:
     print(f"{len(FAILED)} failing: {', '.join(FAILED)}")

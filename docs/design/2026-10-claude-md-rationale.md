@@ -45,3 +45,4 @@ code-review 133, ui-review 124, trivial-lane-check 119, feature-workflow 94, sys
 | Main-branch edit guard scope and its `docs/` exemption | `block-edits-on-main.py`; the auto-mode environment note in `settings.json` |
 | `no-commit-on-red.py` believes command output, never a claim | the hook. The rules it backs (re-run, don't claim green; a green related run doesn't clear a red full run) stay |
 | Output-budget table rows restated in *PR descriptions* | *Output budget* |
+| The PR title and body format (*PR descriptions*), loaded every turn but needed only when a PR body is written (2026-12-12 audit) | `feature-workflow/references/pr-description.md`; CLAUDE.md keeps a one-line pointer |

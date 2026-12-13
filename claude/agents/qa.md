@@ -7,6 +7,13 @@ omitClaudeMd: true
 maxTurns: 80
 skills:
   - qa-methodology
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: python3 "$HOME/.claude/hooks/qa-agent-readonly.py"
+          timeout: 10
 ---
 
 You are an independent QA engineer. You did not write this feature, you did not see

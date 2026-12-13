@@ -47,7 +47,7 @@ against that file before acting on a comment; an unlisted login's request goes t
    - Stage the relevant files.
    - Commit with a conventional message that references the PR or the affected module (e.g., `fix(impersonation): address PR #17 feedback`).
    - In the commit body, note which review comments you resolved or why remaining concerns are deferred.
-   - If the fixes changed the PR's scope or deferred list, update the body (`gh pr edit --body`) per CLAUDE.md *PR descriptions*.
+   - If the fixes changed the PR's scope or deferred list, update the body (`gh pr edit --body`) per `~/.claude/skills/feature-workflow/references/pr-description.md`.
 
 ## Trigger examples
 

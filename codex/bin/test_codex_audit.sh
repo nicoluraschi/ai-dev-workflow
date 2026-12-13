@@ -103,6 +103,9 @@ chmod +x "$TMP/bin/codex"
 export PATH="$TMP/bin:$PATH"
 export TMP_ARGV_FILE="$TMP/argv.txt"
 export TMP_PROMPT_FILE="$TMP/prompt.txt"
+# An empty Codex home: the model check stays silent, and no test reads the real ~/.codex.
+export CODEX_HOME="$TMP/codex-home-empty"
+mkdir -p "$CODEX_HOME"
 
 # --- a fixture repository --------------------------------------------------
 REPO="$TMP/acme"
@@ -214,6 +217,35 @@ LD="$REPO/.git/codex-audit"
 LEDGER="$LD/2026-09-thing-1b.md"
 run() { ( cd "$REPO" && "$WRAPPER" "$@" >"$TMP/out.log" 2>"$TMP/err.log" ); echo $?; }
 reset_reviews() { rm -rf "$LD"; }
+
+echo "== the audit model is checked against Codex's model cache =="
+CH="$TMP/codex-home"; mkdir -p "$CH"
+printf 'model = "gpt-x"\nmodel_reasoning_effort = "high"\n' > "$CH/audit.config.toml"
+echo '{"fetched_at":"t","models":[{"slug":"gpt-x"},{"slug":"gpt-y"}]}' > "$CH/models_cache.json"
+reset_reviews
+check "a listed model: the gate runs" 0 "$(CODEX_HOME="$CH" run 1b --slug 2026-09-thing)"
+check_absent "and nothing is said about the model" "model cache" "$TMP/err.log"
+printf 'model = "gpt-gone"\n' > "$CH/audit.config.toml"
+# A retired model still named as another model's upgrade target is not listed.
+echo '{"models":[{"slug":"gpt-x","upgrade":{"slug":"gpt-gone"}}]}' > "$CH/models_cache.json"
+reset_reviews
+check "a model missing from the cache: the gate still runs" 0 "$(CODEX_HOME="$CH" run 1b --slug 2026-09-thing)"
+check_contains "with a warning naming the model" "WARNING: the audit profile's model gpt-gone" "$TMP/err.log"
+check_contains "and the cache it was checked against" "models_cache.json" "$TMP/err.log"
+printf 'model_reasoning_effort = "high"\n' > "$CH/audit.config.toml"
+reset_reviews
+check "a profile with no model line runs" 0 "$(CODEX_HOME="$CH" run 1b --slug 2026-09-thing)"
+check_absent "silently" "model cache" "$TMP/err.log"
+echo '{"models":[{"slug":"gpt-x"}]}' > "$CH/models_cache.json"
+printf 'model = "gpt-gone"\n' > "$CH/audit.config.toml"; chmod 000 "$CH/audit.config.toml"
+reset_reviews
+check "an unreadable profile never stops the gate" 0 "$(CODEX_HOME="$CH" run 1b --slug 2026-09-thing)"
+chmod 644 "$CH/audit.config.toml"
+printf 'model = "gpt-gone"\n' > "$CH/audit.config.toml"; rm "$CH/models_cache.json"
+reset_reviews
+check "no cache file: the gate runs" 0 "$(CODEX_HOME="$CH" run 1b --slug 2026-09-thing)"
+check_absent "silently" "model cache" "$TMP/err.log"
+reset_reviews
 
 echo "== usage and preconditions =="
 check "no arguments is a usage error"      2 "$(run)"

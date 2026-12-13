@@ -47,6 +47,22 @@ a fresh run; a `suite-queue: skipped` line is a previous run, not evidence. `LEF
 the runner's output even where lefthook.yml sets `output: [failure]`, which prints nothing for a
 green run: no summary means no evidence.
 
+**Run queued suites in the background.** Start the form above, and a push that will run a suite,
+with `run_in_background: true`: waiting for the queue plus the run can pass Bash's 600 s limit,
+which cuts it off. To wait, end the turn: its exit resumes you, in a subagent too. Then read the
+summary in its output file. While it runs, never claim, commit, report a result or edit files in
+the worktree: an edit spends the run. `no-commit-on-red` does not see a background run's summary,
+so a red one is yours to honour: no commit until a full run is green. If the hook is holding a red
+from a foreground run, only a foreground full run clears it (`timeout: 600000`); if the queue cuts
+that off, retry when the slot is free, and if it still can't finish, ask the human.
+
+**Pushing where pre-push queues suites.** Push as
+`LEFTHOOK_OUTPUT=summary,success,execution,execution_out git push ...`, so the suite summary the
+hook produces is visible. After the push, cite that summary instead of re-running the suite. If the
+push printed `suite-queue: skipped`, cite this session's forced run on the same content; without
+one, run the form above. Exception: in the public checkout use a plain `git push`, the only form
+its guard allows.
+
 **Review-fix rounds: related tests per round, the full suite once after the last.** Each fix
 changes the content, so a full run per round is one the push can never skip — a full Jest run can
 take 6+ minutes, so a full run per fix round is wasted.

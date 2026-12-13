@@ -39,6 +39,12 @@ the check ends here — fix, then restart. When the repo's pre-push runs the sui
 `suite-queue`, use the lefthook form `verification-before-completion` names, so the push skips the
 rerun.
 
+When the pre-push suites have globs and the diff matches none of them (docs or skill-only changes,
+say), run nothing: report `no suite: diff outside <globs>`, naming the globs, and check 2 has no
+coverage to read. A suite without a glob matches every diff. Not for a file some test still
+exercises though no glob names it (a template, a locale file, an area whose suite runs only in
+CI): run that suite.
+
 ### 2. Coverage on the changed lines
 
 Not total project coverage — coverage of **what this diff changed**, against the ≥85% target.
@@ -235,5 +241,5 @@ Trivial lane check — fix(backend): survive the other error URI.parse can raise
 ```
 
 Then stop. Do not append a summary of what the change does; the PR description covers that,
-following CLAUDE.md *PR descriptions* — this checklist condenses into its **Review** line.
+following `~/.claude/skills/feature-workflow/references/pr-description.md` — this checklist condenses into its **Review** line.
 Each line is evidence and stays; anything a check found is ≤40 words (CLAUDE.md *Output budget*).

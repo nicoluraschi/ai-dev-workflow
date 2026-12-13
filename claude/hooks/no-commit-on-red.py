@@ -190,13 +190,42 @@ def pick(found):
     return found[-1][1:]
 
 
+PERSISTED = re.compile(r"<persisted-output>.*?Full output saved to: (\S+)", re.DOTALL)
+PERSISTED_ROOT = os.path.realpath(os.path.expanduser("~/.claude/projects")) + os.sep
+PERSISTED_MAX = 8 * 1024 * 1024
+
+
+def persisted(text):
+    """The full output a <persisted-output> preview points to, or "" if it cannot be read.
+
+    Claude Code swaps a large result for a 2 KB preview; a suite's summary lines are past it,
+    so without this a green full run is invisible and a held red never clears. Only a file under
+    ~/.claude/projects/ is read (where Claude Code writes them), and at most PERSISTED_MAX bytes
+    from its end, where the summaries are.
+    """
+    m = PERSISTED.search(text)
+    if not m:
+        return ""
+    path = os.path.realpath(m.group(1))
+    if not path.startswith(PERSISTED_ROOT) or not os.path.isfile(path):
+        return ""
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - PERSISTED_MAX))
+        return f.read().decode("utf-8", "replace")
+
+
 def result_text(blk):
     c = blk.get("content")
     if isinstance(c, str):
-        return c
-    if isinstance(c, list):
-        return "\n".join(i.get("text", "") for i in c if isinstance(i, dict))
-    return ""
+        text = c
+    elif isinstance(c, list):
+        text = "\n".join(i.get("text", "") for i in c if isinstance(i, dict))
+    else:
+        return ""
+    try:
+        return persisted(text) or text
+    except Exception:
+        return text
 
 
 def last_run(transcript_path):

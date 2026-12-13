@@ -100,12 +100,15 @@ Bash writes are detected, not blocked, by `uncommitted-on-main.py` (Stop hook).
   forged-audit rows and the edited first `cwd` that feeds the settings-source scan. For these classes
   Bash follows one rule: a command naming one (by a path it works out to, a glob, a `cd`,
   a symlink, any case, or by text inside quotes, `bash -c` or an operand with a variable) is denied
-  unless every segment is a plain read (`cat`, `grep`, `ls`, `find` without `-exec`/`-delete`, ...)
-  with no output redirect, `$(`, backtick, `<(`, `>(`, `$'`, escaped whitespace or exec option such as
-  `rg --pre`. For the links, hook-file and transcript classes (not settings, plugins or the state
-  dir) a segment `python3 <script>` is a plain read too when `python3` is the exact head word (no env
-  prefix or wrapper, no `-c`/`-m` before the script, no output redirect) and the script, expanded
-  and normalized, lies under `~/.claude/skills/` with no `..` component, and nothing it is given
+  unless every segment is a plain read (`cat`, `grep`, `ls`, `find` without `-exec`/`-delete`,
+  `sort` without `-o`/`-T`/`--compress-program` or their abbreviations, `uniq` with nothing after its
+  input file, ...) with no output redirect to a file (`2>&1` and `/dev/null` pass), `$(`, backtick,
+  `<(`, `>(`, `$'`, escaped whitespace, quoted or escaped operator (`";"`, `"<"`, `\|`) or exec
+  option such as `rg --pre`. For the links, hook-file and transcript classes (not settings, plugins
+  or the state dir) a segment `python3 <script>` is a plain read too when `python3` is the exact head
+  word (no env prefix or wrapper, no `-c`/`-m` before the script, no output redirect) and the script,
+  expanded and normalized, lies under `~/.claude/skills/` or the real directory a skill link there
+  resolves to, with no `..` component, and nothing it is given
   names another protected path (a transcript may be: `python3 ~/.claude/skills/usage-audit/scripts/analyze.py`).
   A parent of `~/.claude` (`~`, `/`) is named only by a segment that acts on it (`rm`, `rmdir`,
   `unlink`, `chmod`, `chflags`, an `mv` source), never as a `cp`/`ln`/`mv` destination or by text.
@@ -166,7 +169,11 @@ Bash writes are detected, not blocked, by `uncommitted-on-main.py` (Stop hook).
   with a keyword (a `ReadingSession` model vs `session`) lists per-skill terms to ignore in a
   tracked `.claude/audit-guard.json`: `{"ignore": {"security-audit": ["reading_session"]}}`.
   Editing that file owes a security audit itself.
-- **`qa-agent-readonly.py`** fires only when `agent_type == "qa"`; everywhere else it's
+- **`qa-agent-readonly.py`** is registered in `agents/qa.md`'s frontmatter `hooks:`, not in
+  `settings.json`, so it runs only while the `qa` agent is active and costs no process on anyone
+  else's Bash calls. A project agent named `qa` (by file name or frontmatter `name:`) would replace
+  that agent and drop the hook, so `qa-agent-confirm.py` denies a `qa` launch where one exists (a
+  directory added with `--add-dir`, and a session's `--agents`, are not checked). It still checks `agent_type == "qa"` as a second line; everywhere else it's
   invisible, which is the only way a guard like this survives. It blocks git writes, file
   mutations outside scratch paths, redirection into a real file in every form, in-place editors
   and interpreter one-liners that write. **Writes to the development database are allowed on

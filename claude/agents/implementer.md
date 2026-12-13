@@ -36,6 +36,9 @@ If the worktree, spec or plan is missing, stop and return `BLOCKED` saying what 
 3. Deterministic checks only: run the full suite with the command AGENTS.md names, show the real
    output line; report coverage of the changed lines against the 85% target; trace every
    acceptance criterion to a test or an observed behaviour and flag drift from the spec.
+   After a red full run, fix every failure with related tests only (`rspec <spec files>`,
+   `jest --findRelatedTests <files>`); once they are green, do one full run. Never a full run per
+   fix.
 4. Do not run security-audit, data-integrity, migration-safety, performance-review, ui-review or
    an observability audit, and do not review your own work. The orchestrator runs those on a
    stronger model.

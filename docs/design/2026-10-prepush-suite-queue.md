@@ -55,7 +55,7 @@ Each Jest/Vitest run is capped at 2 workers, as CI already does in one product r
 - The fallback keeps every repo pushable without these dotfiles (interview).
 - Pre-push only for v1 (interview).
 - All three repos are solo, so the fallback is a safety net, not a contributor concern (interview).
-- The wait timeout defaults to 1200 s, overridable with `SUITE_QUEUE_TIMEOUT` (a positive integer of
+- The wait timeout defaults to 2700 s, overridable with `SUITE_QUEUE_TIMEOUT` (a positive integer of
   seconds) — a hung holder fails the waiting push loudly instead of hanging it forever.
 - The wait message goes to `/dev/tty` when one can be opened, otherwise to stderr — the tty is the only
   path that reaches a human while lefthook buffers, and writing both shows it twice (1b R01); a session

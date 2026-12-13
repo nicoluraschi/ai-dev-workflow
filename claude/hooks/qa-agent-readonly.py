@@ -8,8 +8,10 @@ an independent QA pass worth anything: QA reports, it never changes the thing it
 judging. A QA agent that "helpfully" fixed a bug has destroyed the evidence that the
 bug shipped.
 
-Scope: fires ONLY when `agent_type == "qa"`. Every other session, agent and subagent is
-untouched — a guard that leaks into normal work would be turned off within a week.
+Scope: registered in `agents/qa.md`'s frontmatter `hooks:`, so Claude Code runs it only while
+that agent is active, and it still fires ONLY when `agent_type == "qa"`. Every other session,
+agent and subagent is untouched — a guard that leaks into normal work would be turned off
+within a week.
 
 Blocks, inside that agent only:
   - git subcommands that write (commit, add, push, checkout, reset, stash, ...)

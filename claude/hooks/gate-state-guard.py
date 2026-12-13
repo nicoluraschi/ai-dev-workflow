@@ -73,7 +73,8 @@ redirect, no `$(`, backtick, `<(`, `>(`, `$'` or escaped whitespace, and no exec
 hook-file and transcript classes only (never settings, plugins or the state targets), a segment
 `python3 <script>` is a plain read too: `python3` is the exact head word (no env prefix or wrapper, no
 `-c`/`-m` before the script, no output redirect) and the first operand, expanded and normalized with
-no `..` component, lies under `<home>/.claude/skills/` and nothing the script is given names another
+no `..` component, lies under `<home>/.claude/skills/` or the real directory a skill link there
+resolves to (skill_script_roots), and nothing the script is given names another
 protected path, a transcript excepted (shell_writes.skill_read; the class says so with `skill_roots`
 and `skill_args_ok`).
 
@@ -244,6 +245,23 @@ def skill_dirs():
     return tuple(os.path.join(h, ".claude", "skills") for h in homes())
 
 
+def skill_script_roots():
+    """Where a `python3 <script>` read may run from: `skill_dirs()` plus the real directory each
+    existing skill link resolves to, so a skill script reads the same by either spelling. Only for
+    `skill_roots`: planted_skill keeps `skill_dirs()`, or every real skill file would read as planted."""
+    real = set()
+    for d in skill_dirs():
+        try:
+            entries = os.listdir(d)
+        except OSError:
+            continue
+        for n in entries:
+            link = os.path.join(d, n)
+            if os.path.islink(link):   # the target as the link spells it, and fully resolved
+                real |= {os.path.normpath(os.path.join(d, os.readlink(link))), os.path.realpath(link)}
+    return skill_dirs() + tuple(sorted(real))
+
+
 def hook_file_class():
     """The files behind the `~/.claude` links, as realpaths: the hooks and helpers, settings.json,
     CLAUDE.md, agents, commands and each skill link, under both the HOME of the environment and the
@@ -262,7 +280,7 @@ def hook_file_class():
     # Roots: the real paths and the link paths themselves (a spelling through a link that no longer
     # resolves, a glob over the link names). Names: as the agent may write them in a quoted string.
     return sw.Protected(HOOKS, roots=real | links, names=[r for p in real | links for r in renderings(p)],
-                        skill_roots=skill_dirs())
+                        skill_roots=skill_script_roots())
 
 
 def plugins_class():
@@ -287,7 +305,7 @@ def links_class():
     roots = set().union(*(forms(p) for p in skills | {os.path.join(c, n) for c in claude for n in LINKED}))
     return sw.Protected(LINKS, roots=roots, names=[r for p in roots for r in renderings(p)],
                         ancestors=ancestors, whole_names=[r for p in ancestors for r in renderings(p)],
-                        skill_roots=skill_dirs())
+                        skill_roots=skill_script_roots())
 
 
 def transcripts_class():
@@ -296,7 +314,7 @@ def transcripts_class():
     transcript_denied)."""
     roots = set().union(*(forms(os.path.join(h, ".claude", "projects")) for h in homes()))
     return sw.Protected(TRANSCRIPT, roots=roots, names=[r for p in roots for r in renderings(p)],
-                        skill_roots=skill_dirs(), skill_args_ok=True)   # a skill script may read them (AC 18)
+                        skill_roots=skill_script_roots(), skill_args_ok=True)   # a skill script may read them (AC 18)
 
 
 def gitconfig_class():

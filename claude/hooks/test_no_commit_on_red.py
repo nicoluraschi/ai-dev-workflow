@@ -181,6 +181,51 @@ def settings_sourced_cases(td, t):
               p.returncode == 2 and "ignored" in p.stderr, f"rc={p.returncode} :: {p.stderr[:300]}")
 
 
+def preview(path, shown=""):
+    """A <persisted-output> stand-in, shaped like Claude Code's: only the head of the output."""
+    return ("<persisted-output>\nOutput too large (3.1MB). Full output saved to: " + path
+            + "\n\nPreview (first 2KB):\n" + (shown or "PASS src/a.test.ts\n") + "...\n</persisted-output>")
+
+
+def persisted_cases(td, t):
+    """A suite's summary sits past the preview; the hook reads it from the saved file."""
+    home = os.path.join(td, "home")
+    saved = os.path.join(home, ".claude", "projects", "p", "s", "tool-results")
+    os.makedirs(saved)
+    env = {"HOME": home}
+
+    def commit(name, path, shown=""):
+        runs = [("npm test", JEST_RED, False), ("npm test", preview(path, shown), False)]
+        return run(pre("git commit -m 'x'", t(name, runs)), env=env)
+
+    full = os.path.join(saved, "green.txt")
+    with open(full, "w") as f:
+        f.write("PASS src/a.test.ts\n" * 5000 + JEST_GREEN + "\n")
+    p = commit("p70", full)
+    check("70. a green summary in a persisted-output file clears an earlier red run",
+          p.returncode == 0, f"rc={p.returncode} :: {p.stderr[:160]}")
+
+    outside = os.path.join(td, "elsewhere.txt")
+    with open(outside, "w") as f:
+        f.write(JEST_GREEN + "\n")
+    p = commit("p71", outside)
+    check("71. a persisted path outside ~/.claude/projects is ignored", p.returncode == 2,
+          f"rc={p.returncode}")
+
+    p = commit("p72", os.path.join(saved, "missing.txt"), JEST_GREEN + "\n")
+    check("72. a missing persisted file falls back to the preview", p.returncode == 0,
+          f"rc={p.returncode} :: {p.stderr[:160]}")
+
+    locked = os.path.join(saved, "locked.txt")
+    with open(locked, "w") as f:
+        f.write(JEST_RED + "\n")
+    os.chmod(locked, 0)
+    p = commit("p73", locked, JEST_GREEN + "\n")
+    os.chmod(locked, 0o600)
+    check("73. an unreadable persisted file falls back to the preview", p.returncode == 0,
+          f"rc={p.returncode} :: {p.stderr[:160]}")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         t = lambda n, runs: transcript(os.path.join(td, f"{n}.jsonl"), runs)
@@ -471,6 +516,7 @@ def main():
               and "CLAUDE_RED_SUITE_SKIP" in msg, msg[:240])
 
         settings_sourced_cases(td, t)
+        persisted_cases(td, t)
 
     print()
     failed = [n for n, ok in results if not ok]

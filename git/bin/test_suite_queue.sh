@@ -28,6 +28,8 @@ NOTTY="$TMP/no/such/tty"
 # repo, so verified skip is off for them; the "verified skip" sections turn it
 # back on.
 export SUITE_QUEUE_FORCE=1
+# The caller's own settings must not reach the cases below.
+unset SUITE_QUEUE_SCOPE SUITE_QUEUE_TIMEOUT
 
 pass=0; fail=0
 
@@ -300,6 +302,17 @@ check "wait failure: reported as lockf failure, not timeout" "yes" \
   "$(grep -q 'lockf failed (70)' "$TMP/err" && ! grep -q 'timed out' "$TMP/err" && echo yes || echo no)"
 check "wait failure: command never ran" "no" "$ran"
 
+echo "== default timeout =="
+# A lockf that is always busy returns at once, so the message shows the wait asked for.
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 75\n' "$TMP/lockf.args" > "$TMP/stub/lockf"
+for t in "" 7; do
+  : > "$TMP/lockf.args"
+  SUITE_QUEUE_TIMEOUT="$t" PATH="$TMP/stub:$PATH" sq "$TMP/repoA" js true 2>"$TMP/err"; s=$?
+  want="${t:-2700}"
+  check "timeout '${t:-default}': exits 75" "75" "$s"
+  check "timeout '${t:-default}': waits ${want}s" "-s -t $want 9" "$(tail -1 "$TMP/lockf.args")"
+done
+
 unset SUITE_QUEUE_FORCE
 echo "== verified skip: fixtures =="
 # Each case gets a fresh repo with committed files, a .gitignore and a subdir.
@@ -480,6 +493,100 @@ GIT_DIR="$hookdir" msq "$TMP/t2wt/sub" 2>/dev/null
 check "hook env in a worktree subdir: changed content runs" "2" "$(mcount)"
 GIT_DIR="$hookdir" SUITE_QUEUE_FORCE=1 sq "$TMP/t2wt/sub" js sh -c "printf '%s' \"\$GIT_DIR\" > '$TMP/childenv'" 2>/dev/null
 check "hook env in a worktree subdir: the suite keeps the caller's GIT_DIR" "$hookdir" "$(cat "$TMP/childenv")"
+
+echo "== scoped key =="
+# web/ and docs/ are committed; put writes a file and commits it.
+mks() {
+  mk "$1"; mkdir -p "$TMP/$1/web" "$TMP/$1/docs"
+  printf 1 > "$TMP/$1/web/w.txt"; printf 1 > "$TMP/$1/docs/d.txt"
+  git -C "$TMP/$1" add -A; git -C "$TMP/$1" "${GC[@]}" commit -q -m scoped
+  rm -f "$M"
+}
+put() { printf '%s' "$3" > "$TMP/$1/$2"; git -C "$TMP/$1" add -A; git -C "$TMP/$1" "${GC[@]}" commit -q -m "$2"; }
+ssq() { local scope="$1" d="$2"; SUITE_QUEUE_SCOPE="$scope" msq "$TMP/$d" 2>/dev/null; }
+
+mks k1
+ssq web k1; put k1 docs/d.txt 2; ssq web k1
+check "scope web: a commit under docs/ skips" "1" "$(mcount)"
+SUITE_QUEUE_SCOPE=web msq "$TMP/k1" 2>"$TMP/err"
+check "scoped skip line says the match is within the scope" "yes" \
+  "$(grep -Eq '^suite-queue: skipped js — passed on this exact content within SUITE_QUEUE_SCOPE at [0-9:]{5} \(SUITE_QUEUE_FORCE=1 to run\)$' "$TMP/err" && echo yes || echo no)"
+put k1 web/w.txt 2; ssq web k1
+check "scope web: a commit under web/ runs" "2" "$(mcount)"
+git -C "$TMP/k1" mv web/w.txt web/v.txt; git -C "$TMP/k1" "${GC[@]}" commit -q -m mv; ssq web k1
+check "scope web: a rename inside web/ runs" "3" "$(mcount)"
+
+mks k2
+msq "$TMP/k2" 2>/dev/null; put k2 docs/d.txt 2; msq "$TMP/k2" 2>/dev/null
+check "no scope: a commit under docs/ runs" "2" "$(mcount)"
+put k2 web/w.txt 2; msq "$TMP/k2" 2>/dev/null
+check "no scope: a commit under web/ runs" "3" "$(mcount)"
+for blank in "" "  "; do
+  rm -f "$M"; put k2 docs/d.txt "a$blank"; ssq "$blank" k2; put k2 docs/d.txt "b$blank"; ssq "$blank" k2
+  check "blank scope '$blank': a commit anywhere runs" "2" "$(mcount)"
+done
+
+mks k3
+ssq web k3
+printf 2 > "$TMP/k3/docs/d.txt"; printf 1 > "$TMP/k3/docs/new.txt"; ssq web k3
+check "dirty outside the scope: skips" "1" "$(mcount)"
+printf 2 > "$TMP/k3/web/w.txt"; ssq web k3; ssq web k3
+check "dirty inside the scope: runs every time" "3" "$(mcount)"
+git -C "$TMP/k3" "${GC[@]}" commit -q -m w2 web/w.txt; ssq web k3
+check "that exact scoped content committed: skips" "3" "$(mcount)"
+printf 1 > "$TMP/k3/web/new.txt"; ssq web k3; ssq web k3
+check "untracked inside the scope: runs every time" "5" "$(mcount)"
+
+mks k4
+ssq "web nope" k4; ssq "web nope" k4
+check "missing scope path: runs every time" "2" "$(mcount)"
+check "missing scope path: nothing recorded" "0" "$(recs "$TMP/k4")"
+printf 1 > "$TMP/k4/ignored.txt"; ssq "web ignored.txt" k4; ssq "web ignored.txt" k4
+check "gitignored scope path: runs every time" "4" "$(mcount)"
+ssq "web ../k4/docs" k4; ssq "web ../outside" k4; ssq "web ../outside" k4
+check "scope path outside the repo: nothing recorded for it" "7" "$(mcount)"
+
+mks k5
+B='web/[locale]/(auth)/c.json'
+mkdir -p "$TMP/k5/web/[locale]/(auth)" "$TMP/k5/web/l/(auth)"
+printf 1 > "$TMP/k5/web/l/(auth)/c.json"; put k5 "$B" 1
+ssq "docs $B" k5; put k5 "web/l/(auth)/c.json" 2; ssq "docs $B" k5
+check "bracketed path: a file the glob would match is outside the scope" "1" "$(mcount)"
+put k5 "$B" 2; ssq "docs $B" k5
+check "bracketed path: the named file is inside the scope" "2" "$(mcount)"
+ssq 'd*' k5; ssq 'd*' k5
+check "wildcard scope: not expanded, runs every time" "4" "$(mcount)"
+
+# Same content under both scopes' files: only the scope list tells the keys apart.
+mks k6
+ssq web k6; ssq "web docs" k6
+check "another scope runs" "2" "$(mcount)"
+msq "$TMP/k6" 2>/dev/null
+check "no scope after scoped passes runs" "3" "$(mcount)"
+ssq "web docs" k6
+check "the same scope skips" "3" "$(mcount)"
+ssq "docs docs/d.txt" k6; ssq docs k6
+check "two scopes that select the same files do not share a record" "5" "$(mcount)"
+ssq $'web\ndocs' k6; put k6 docs/d.txt 2; ssq $'web\ndocs' k6
+check "newline-separated scope: paths after the newline count" "6" "$(mcount)"
+
+mks k7
+ln -s ../docs "$TMP/k7/web/link"; git -C "$TMP/k7" add -A; git -C "$TMP/k7" "${GC[@]}" commit -q -m link
+ssq web k7; ssq web k7
+check "symlink inside the scope: runs every time" "2" "$(mcount)"
+check "symlink inside the scope: nothing recorded" "0" "$(recs "$TMP/k7")"
+
+mks k8
+git -C "$TMP/k8" worktree add -q --detach "$TMP/k8wt"
+hookdir="$(git -C "$TMP/k8wt" rev-parse --path-format=absolute --git-dir)"
+SUITE_QUEUE_SCOPE=web msq "$TMP/k8wt/sub" 2>/dev/null
+put k8wt docs/d.txt 2
+GIT_DIR="$hookdir" SUITE_QUEUE_SCOPE=web msq "$TMP/k8wt/sub" 2>/dev/null
+check "hook env in a worktree subdir: scope is relative to the repo root" "1" "$(mcount)"
+
+mks k9
+SUITE_QUEUE_SCOPE=web sq "$TMP/k9" js sh -c 'echo y >> web/w.txt' 2>/dev/null
+check "scoped file edited mid-run: no record" "0" "$(recs "$TMP/k9")"
 
 echo "== outside git (14) =="
 mkdir -p "$TMP/plain2"; rm -f "$M"

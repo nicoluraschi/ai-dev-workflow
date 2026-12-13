@@ -617,6 +617,26 @@ fi
 profile_gate_enabled "$gate" || record_skip "gate $gate not enabled by profile"
 codex login status >/dev/null 2>&1 || record_skip "Codex is not authenticated (run: codex login)"
 
+# --- the pinned model ------------------------------------------------------
+# The audit profile pins a model id. A renamed or retired one fails inside `codex exec`, after the
+# prompt is built and the lock is held, with a message that does not say why. Codex keeps the ids
+# it currently offers in models_cache.json, so check the pin against it here. A warning, never a
+# block: the cache can lag a new model, and Codex itself is the authority on what exists. Silent
+# when either file or the `model` line is absent.
+check_audit_model() {
+  local home="${CODEX_HOME:-$HOME/.codex}" model
+  [[ -f "$home/audit.config.toml" && -f "$home/models_cache.json" ]] || return 0
+  model="$(sed -n 's/^[[:space:]]*model[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
+           "$home/audit.config.toml" 2>/dev/null | head -1)" || return 0
+  [[ -n "$model" ]] || return 0
+  jq -e --arg m "$model" 'any(.models[]?.slug; . == $m)' \
+    "$home/models_cache.json" >/dev/null 2>&1 && return 0
+  note "WARNING: the audit profile's model $model is not in Codex's model cache"
+  note "  (${home/#$HOME/~}/models_cache.json). If the gate fails, update the model in"
+  note "  ${home/#$HOME/~}/audit.config.toml to one Codex lists."
+}
+check_audit_model
+
 # --- the overwrite guard ---------------------------------------------------
 # This runs BEFORE the prompt is assembled and before `codex exec`, which is the whole point:
 # discovering the collision at write time would mean paying for a review only to throw it away.

@@ -146,6 +146,23 @@ check("malformed stdin allows", p.returncode == 0, f"rc={p.returncode}")
 p = run({"hook_event_name": "PreToolUse", "agent_type": "qa", "tool_name": "Bash"})
 check("missing tool_input allows", p.returncode == 0, f"rc={p.returncode}")
 
+print("registered on the qa agent only, not on every Bash call")
+CLAUDE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(CLAUDE_DIR, "settings.json")) as f:
+    settings = json.load(f)
+global_cmds = [h.get("command", "") for entry in settings.get("hooks", {}).get("PreToolUse", [])
+               for h in entry.get("hooks", [])]
+check("settings.json does not register it", not any("qa-agent-readonly.py" in c for c in global_cmds),
+      "still a global PreToolUse hook")
+with open(os.path.join(CLAUDE_DIR, "agents", "qa.md")) as f:
+    front = f.read().split("---")[1]   # the YAML frontmatter between the first two `---`
+lines = [ln.rstrip() for ln in front.splitlines()]
+check("qa.md frontmatter declares PreToolUse hooks",
+      "hooks:" in lines and "  PreToolUse:" in lines, "no hooks/PreToolUse block")
+check("... on a Bash matcher", '    - matcher: "Bash"' in lines, "no Bash matcher")
+check("... running this script", any(ln.strip() == 'command: python3 "$HOME/.claude/hooks/qa-agent-readonly.py"'
+                                     for ln in lines), "command missing or different")
+
 print()
 if FAILED:
     print(f"{len(FAILED)} failing: {', '.join(FAILED)}")

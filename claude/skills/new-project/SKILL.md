@@ -422,4 +422,4 @@ covers it. Worktrees need none either: they live outside the repo at `~/worktree
   drive commands. **Explicitly flag every
   value pre-filled from a stack default** so it can be corrected.
 - Do NOT treat any pre-filled command as final — they are starting points the human confirms.
-- Deliver it as one PR from the worktree, shaped like any other (global *PR descriptions*).
+- Deliver it as one PR from the worktree, shaped like any other (`~/.claude/skills/feature-workflow/references/pr-description.md`).

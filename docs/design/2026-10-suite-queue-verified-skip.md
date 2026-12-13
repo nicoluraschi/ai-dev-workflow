@@ -46,6 +46,14 @@ without waiting for the slot, with one line saying when it passed. Any change to
   directory, and the tree hash of the working copy: tracked plus untracked, gitignored files excluded.
   The tree hash comes from `git add -A` into a temporary index seeded from the real one (so stat data
   keeps it fast), then `git write-tree`. The real index is never touched.
+- **A scope narrows the content (2026-12).** With `SUITE_QUEUE_SCOPE="path ..."` (files or directories
+  from the repo root, literal, whitespace-separated), the key holds the scope list and a hash of the
+  index entries under those paths, and the clean check below compares only those paths with `HEAD`.
+  Unset or blank means the whole tree. It is an env var because argv is part of the key. A path that
+  selects no file, or a symlink inside the scope (its target may lie outside), gives no key. A scoped
+  skip line says `passed on this exact content within SUITE_QUEUE_SCOPE at <HH:MM>`. The list
+  is the repo's claim of what the suite reads: an input left out of it can change without a run, and
+  CI is the backstop.
 - **Recorded content is tested content.** The key is computed before the command starts and again
   after it exits 0. A record is written only if both match: a file added, removed or edited mid-run
   never gets recorded.

@@ -23,10 +23,17 @@
 # clean working tree is skipped before taking the slot. A run that executes
 # deletes its record first; a record is written only on a pass with content
 # unchanged. Any failure computing or storing a key means the suite just runs.
+# SUITE_QUEUE_SCOPE narrows "content" and "clean" to the paths the suite reads: a
+# change outside them still skips, so a path missing from the list is a suite that
+# should have run and didn't.
 #
 # Environment:
 #   SUITE_QUEUE_FORCE    1 = run whatever the records say
-#   SUITE_QUEUE_TIMEOUT  seconds to wait for the slot (positive integer, default 1200)
+#   SUITE_QUEUE_SCOPE    files or directories the suite reads, relative to the repo
+#                        root, whitespace-separated, taken literally (no globs);
+#                        unset or blank = the whole tree. A path with no tracked or
+#                        untracked file, or a symlink in the scope, means no skip
+#   SUITE_QUEUE_TIMEOUT  seconds to wait for the slot (positive integer, default 2700)
 #   SUITE_QUEUE_TTY      where the wait line goes first (default /dev/tty); if it
 #                        cannot be opened for writing the line goes to stderr
 #
@@ -46,7 +53,7 @@ case "$kind" in
   *) usage ;;
 esac
 
-timeout="${SUITE_QUEUE_TIMEOUT:-1200}"
+timeout="${SUITE_QUEUE_TIMEOUT:-2700}"
 if [[ ! "$timeout" =~ ^[1-9][0-9]*$ ]]; then
   echo "suite-queue: SUITE_QUEUE_TIMEOUT must be a positive integer of seconds, got '$timeout'" >&2
   exit 64
@@ -110,9 +117,16 @@ lockf_failed() {
 # and the tree hash of the working copy (tracked + untracked, not ignored), taken
 # from a temporary index so the real one is never touched. Every step is checked;
 # any failure leaves key_file empty, so the suite runs and nothing is recorded.
+# With a scope, the hash is of the scoped index entries (mode, blob, path) instead,
+# and the scope itself is part of the key.
+scope=(); specs=()
+# read splits without globbing; -d '' takes every line, and returns 1 at the end.
+read -r -d '' -a scope <<<"${SUITE_QUEUE_SCOPE:-}" || true
+if [[ ${#scope[@]} -gt 0 ]]; then specs=("${scope[@]/#/:(literal)}"); fi
+
 key_tree=""
 compute_key() {
-  local out="$1" top prefix real_index flags; shift
+  local out="$1" top prefix real_index flags entries version=v1; shift
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
   prefix="$(git rev-parse --show-prefix 2>/dev/null)" || return 1
   real_index="$(git rev-parse --path-format=absolute --git-path index 2>/dev/null)" || return 1
@@ -127,13 +141,33 @@ compute_key() {
   # a fresh mtime would make a same-size edit in that second hash as the old blob.
   if [[ -f "$real_index" ]]; then cp -p "$real_index" "$work/index" || return 1; fi
   GIT_INDEX_FILE="$work/index" git -C "$top" add -A >/dev/null 2>&1 || return 1
-  key_tree="$(GIT_INDEX_FILE="$work/index" git -C "$top" write-tree 2>/dev/null)" || return 1
-  { printf 'v1\0%s\0%s\0%s' "$kind" "$prefix" "$key_tree"; printf '\0%s' "$@"; } >"$out" 2>/dev/null || return 1
+  if [[ ${#specs[@]} -gt 0 ]]; then
+    version=v2
+    # --error-unmatch: a path that selects nothing gives no key.
+    entries="$(GIT_INDEX_FILE="$work/index" git -C "$top" ls-files -s --error-unmatch -- "${specs[@]}" 2>/dev/null)" || return 1
+    # A symlink's target can lie outside the scope, where a change would go unseen.
+    if grep -q '^120000' <<<"$entries"; then return 1; fi
+    key_tree="$(shasum -a 256 <<<"$entries" | cut -d' ' -f1)" || return 1
+  else
+    key_tree="$(GIT_INDEX_FILE="$work/index" git -C "$top" write-tree 2>/dev/null)" || return 1
+  fi
+  {
+    printf '%s\0%s\0%s\0%s' "$version" "$kind" "$prefix" "$key_tree"
+    if [[ "$version" == v2 ]]; then printf '\0%s' "${scope[*]}"; fi
+    printf '\0%s' "$@"
+  } >"$out" 2>/dev/null || return 1
 }
 
-# The working copy equals HEAD's tree: nothing staged, modified or untracked.
+# The working copy equals HEAD's tree, or does within the scope: nothing staged,
+# modified or untracked. The scoped check reads the index compute_key just filled.
 tree_clean() {
-  [[ "$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" == "$key_tree" ]]
+  if [[ ${#specs[@]} -gt 0 ]]; then
+    local top
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+    GIT_INDEX_FILE="$work/index" git -C "$top" diff-index --cached --quiet --ignore-submodules=none HEAD -- "${specs[@]}" 2>/dev/null
+  else
+    [[ "$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" == "$key_tree" ]]
+  fi
 }
 
 # A valid record is named by the key's sha256, is under 7 days old, and holds
@@ -183,7 +217,9 @@ if git rev-parse --show-toplevel >/dev/null 2>&1 && work="$(mktemp -d 2>/dev/nul
 fi
 
 if [[ -n "$key_file" && "${SUITE_QUEUE_FORCE:-}" != 1 ]] && tree_clean && record_matches; then
-  echo "suite-queue: skipped $kind — passed on this exact content at $(date -r "$record" +%H:%M) (SUITE_QUEUE_FORCE=1 to run)" >&2
+  within=""
+  if [[ ${#specs[@]} -gt 0 ]]; then within=" within SUITE_QUEUE_SCOPE"; fi
+  echo "suite-queue: skipped $kind — passed on this exact content$within at $(date -r "$record" +%H:%M) (SUITE_QUEUE_FORCE=1 to run)" >&2
   exit 0
 fi
 

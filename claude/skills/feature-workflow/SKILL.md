@@ -448,7 +448,7 @@ own commit.
 - CHECKPOINT: human arbitrates the triage before the PR is opened. Open with the approval brief, triage form.
 
 ## 7. Close
-- Prepare a small, focused PR. The body follows CLAUDE.md *PR descriptions* and stays within
+- Prepare a small, focused PR. The body follows `references/pr-description.md` and stays within
   *Output budget*. **Why** carries the spec path; when 5q ran, **Review** adds the QA verdict and
   any bug left unfixed. No gate-by-gate narrative.
 - On merge: set the spec status to done and record any decisions made during implementation.

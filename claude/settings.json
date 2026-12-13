@@ -109,11 +109,6 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$HOME/.claude/hooks/qa-agent-readonly.py\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
             "command": "python3 \"$HOME/.claude/hooks/public-text-guard.py\"",
             "timeout": 10
           },
@@ -238,6 +233,7 @@
     "ruby-lsp@claude-plugins-official": true
   },
   "effortLevel": "medium",
+  "outputStyle": "Concise",
   "tui": "fullscreen",
   "agentPushNotifEnabled": true,
   "autoMode": {

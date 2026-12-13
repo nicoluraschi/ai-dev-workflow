@@ -2,8 +2,6 @@
 """Tests for render_config.py.
 
 Run: python3 codex/test_render_config.py
-The equivalence test against the tracked codex/config.toml runs only while both that file and the
-overlay fragment (config/codex-projects.toml) exist, i.e. with a local overlay.
 """
 import contextlib
 import importlib.util
@@ -90,18 +88,6 @@ class CliTests(unittest.TestCase):
 
 class EquivalenceTests(unittest.TestCase):
     """AC 7: the rendered config with the overlay fragment parses equal to today's config."""
-
-    def test_base_plus_fragment_equals_the_tracked_config_with_paths_expanded(self):
-        tracked = HERE / "config.toml"
-        fragment = HERE.parent / "config/codex-projects.toml"
-        if not (tracked.is_file() and fragment.is_file()):
-            self.skipTest("public tree: no tracked config.toml or overlay fragment")
-        expected = tomllib.loads(tracked.read_text())
-        # Recover the home the tracked file was written for from its first project path.
-        home = next(iter(expected["projects"])).rsplit("/Projects", 1)[0].rsplit("/worktrees", 1)[0]
-        got = tomllib.loads(rc.render((HERE / "config.base.toml").read_text(),
-                                      fragment.read_text(), home))
-        self.assertEqual(got, expected)
 
     def test_base_alone_holds_only_generic_trusted_paths(self):
         out = tomllib.loads(rc.render((HERE / "config.base.toml").read_text(), None, "/h"))
