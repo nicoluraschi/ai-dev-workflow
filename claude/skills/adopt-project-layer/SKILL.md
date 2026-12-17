@@ -64,6 +64,8 @@ The standard layer (the reference repos implement it):
   app, which `verify-change` reads (template:
   `~/.claude/skills/verify-change/references/repo-verify-template.md`)
 - local hooks + CI that actually run lint, format, secret scanning, SAST and the suite
+- an `AGENTS.md` `## Verification` table covering every area of the verification contract
+  (`~/.claude/skills/new-project/references/verification-contract.md`)
 
 Treat the reference as the target shape, not as content to copy. Another repo's architecture
 notes are not this repo's architecture notes.
@@ -87,6 +89,9 @@ Read what is there. Do not write a single file during this step.
 - test framework, runner, and how CI actually invokes it
 - CI workflows and local hooks (lefthook, husky, pre-commit) — what already runs deterministically,
   since that is exactly what review must then stop re-reporting
+- for each area of the verification contract, which check already covers it (read the manifests,
+  hooks, CI and config, not the README's claims), whether it blocks or is advisory, and which areas
+  nothing covers
 - any third-party AI reviewer already configured (`.coderabbit.yaml` and similar)
 - any `docs/`, ADRs, runbooks or design notes under another name
 - lint/format config, `.editorconfig`, secret scanning
@@ -139,6 +144,10 @@ local hooks / CI     Present, better         Repo runs semgrep + gitleaks in CI 
                                              adopting upward.
 test conventions     Present, conflicting    Repo uses minitest; reference assumes RSpec.
                                              Propose: keep minitest. ⚠️ needs your decision
+verification         Missing (4 of 11 areas) Performance, Migrations, Accessibility, API
+                                             compatibility unchecked; supply-chain audit advisory
+                                             only. Propose the catalogue's tools (new
+                                             dependencies, versions listed). ⚠️ needs your decision
 ```
 
 Every ⚠️ is a checkpoint. Wait for the human on each one.
@@ -158,8 +167,11 @@ guessing. An `AGENTS.md` that confidently states the wrong deploy target is wors
 that admits it does not know.
 
 Whatever the repo already runs deterministically — the hooks and CI found in Step 1 — goes into
-the `AGENTS.md` Commands table and the code-review-scope paragraph **as it actually is**, not as
-the reference describes it. That paragraph is a claim about this repo; copying the reference's
+the `AGENTS.md` Commands table, its `## Verification` table and the code-review-scope paragraph
+**as it actually is**, not as the reference describes it: an advisory check is written as
+`advisory`, an area nothing covers stays a `TODO` until an approved tool is wired in, or becomes
+`declined — <date>, <why>` when the human turns the tool down; never a catalogue entry that does
+not run. That paragraph is a claim about this repo; copying the reference's
 version of it into a repo with no SAST is how a review starts trusting checks that never ran.
 
 ## Hard rules

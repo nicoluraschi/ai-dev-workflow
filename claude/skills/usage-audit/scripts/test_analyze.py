@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analyze  # noqa: E402
@@ -66,11 +67,255 @@ def asst(mid, ts, model="claude-opus-5", u=None, content=None, **kw):
     return rec
 
 
+# --- escape ledger fixtures (docs/design/2026-12-escape-ledger.md) -------------------------
+D_NOW = datetime(2026, 12, 17, 12, 0, 0, tzinfo=timezone.utc)
+GH = "acme/demo-app"
+
+
+def sha(ch):
+    return ch * 40
+
+
+def d_merged(pr, branch, merged_at, opened_at=None, **kw):
+    rec = {"ts": "2026-12-17T00:00:00+00:00", "kind": "merged", "repo": "demo-app",
+           "gh_repo": GH, "pr": pr, "head_branch": branch, "merge_sha": f"{pr:040x}",
+           "opened_at": opened_at or merged_at, "merged_at": merged_at}
+    rec.update(kw)
+    return rec
+
+
+def d_escape(pr, source, ref, ts="2026-12-17T01:00:00+00:00", **kw):
+    rec = {"ts": ts, "kind": "escape", "repo": "demo-app", "gh_repo": GH, "pr": pr,
+           "source": source, "ref": ref}
+    rec.update(kw)
+    return rec
+
+
+def g_rec(ts, slug, lane, tier, branch=None, repo="demo-app", gate="6-review"):
+    rec = {"ts": ts, "repo": repo, "slug": slug, "lane": lane, "tier": tier, "gate": gate,
+           "found": {"blocker": 0, "major": 0, "minor": 0},
+           "accepted": {"blocker": 0, "major": 0, "minor": 0}, "rejected": 0, "deferred": 0,
+           "human": 0, "skipped": False, "source": "claude"}
+    if tier in ("A", "B"):
+        rec["trigger"] = "adds a dependency"
+    if branch:
+        rec["branch"] = branch
+    return rec
+
+
+def delivery_section(td):
+    """AC13-AC17: the delivery scorecard and the escapes-by-gate list."""
+    dlog = os.path.join(td, "delivery.jsonl")
+    glog = os.path.join(td, "gates-for-delivery.jsonl")
+    w(dlog, [
+        # PR 1: branch-stamped record before the merge wins; a later restated tier is ignored.
+        d_merged(1, "feat/a", "2026-12-10T00:00:00Z", "2026-12-09T12:00:00Z"),
+        # PR 2: an old light-lane record joins by slug.
+        d_merged(2, "feat/b", "2026-12-11T00:00:00Z", "2026-12-10T00:00:00Z"),
+        # PR 3 has no candidate; PR 4 is a fork (branch stored unknown).
+        d_merged(3, "feat/none", "2026-12-12T00:00:00Z"),
+        d_merged(4, "unknown", "2026-12-12T00:00:00Z"),
+        # PR 5: two units share the branch; the later record before the merge wins.
+        d_merged(5, "feat/c", "2026-12-13T00:00:00Z", "2026-12-12T00:00:00Z"),
+        # PR 6 merged before the 30-day cohort.
+        d_merged(6, "feat/old", "2026-08-01T00:00:00Z"),
+        # One defect of PR 1, seen by a trailer from fixing PR 9 and a later revert through PR 9:
+        # the revert carries no gate or prod, so it must not erase the trailer's.
+        d_escape(1, "trailer", "9", fixing_pr=9, gate="6-review", prod="yes"),
+        d_escape(1, "revert", sha("f"), fixing_pr=9, ts="2026-12-17T02:30:00+00:00"),
+        # One defect of PR 2: a Jira Bug and a trailer carrying its key. The trailer's gate wins.
+        d_escape(2, "jira-bug", "PAY-7", jira="PAY-7", gate="5s"),
+        d_escape(2, "trailer", "10", fixing_pr=10, jira="PAY-7", gate="2s"),
+        # PR 3: a Jira Bug alone supplies its own gate.
+        d_escape(3, "jira-bug", "PAY-8", jira="PAY-8", gate="6b", prod="no"),
+        # PR 5: an edited trailer (the later gate wins) and a gate-less revert of the same PR,
+        # one escape (an escape is an escaped PR).
+        d_escape(5, "trailer", "11", fixing_pr=11, gate="5s", ts="2026-12-17T01:00:00+00:00"),
+        d_escape(5, "trailer", "11", fixing_pr=11, gate="none-could",
+                 ts="2026-12-17T03:00:00+00:00"),
+        d_escape(5, "revert", sha("e")),
+        # Out of the cohort, and a trailer for a PR with no merged record at all.
+        d_escape(6, "trailer", "12", fixing_pr=12, gate="6-review"),
+        d_escape(99, "trailer", "13", fixing_pr=13, gate="6-review"),
+        "not a record", {"kind": "merged"},
+    ])
+    w(glog, [
+        g_rec("2026-12-05T00:00:00+00:00", "a-slug", "workflow", "B", branch="feat/a"),
+        g_rec("2026-12-12T00:00:00+00:00", "a-slug", "workflow", "A", branch="feat/a"),
+        g_rec("2026-12-06T00:00:00+00:00", "feat/b", "light", "routine"),
+        g_rec("2026-12-07T00:00:00+00:00", "x-slug", "workflow", "routine", branch="feat/c"),
+        g_rec("2026-12-09T00:00:00+00:00", "y-slug", "workflow", "B", branch="feat/c"),
+        g_rec("2026-12-14T00:00:00+00:00", "x-slug", "workflow", "routine", branch="feat/c"),
+        g_rec("2026-12-10T00:00:00+00:00", "lonely", "workflow", "A", branch="feat/lonely"),
+        g_rec("2026-12-10T00:00:00+00:00", "other", "workflow", "B", repo="elsewhere",
+              branch="feat/none"),
+    ])
+    per_pr = {f"{GH}#1": {"output": 500, "usd": 2.5}, f"{GH}#2": {"output": 300, "usd": 1.0},
+              f"{GH}#5": {"output": 100, "usd": 0.5}}
+    out = analyze.delivery_scorecard(dlog, glog, per_pr, days=30, now=D_NOW)
+    rows = {(r["lane"], r["tier"]): r for r in out["delivery"]}
+    wb = rows.get(("workflow", "B"), {})
+    check("45a. a row holds merged_prs, escapes, rate, prod escapes, median hours and cost",
+          {"lane", "tier", "merged_prs", "escapes", "escapes_per_pr", "prod_escapes",
+           "open_to_merge_h", "output", "usd", "priced_prs"} <= set(wb), json.dumps(wb))
+    check("45b. escapes count distinct defects under the escaped PR's lane and tier",
+          (wb.get("merged_prs"), wb.get("escapes"), wb.get("escapes_per_pr"),
+           wb.get("prod_escapes")) == (2, 2, 1.0, 1), json.dumps(wb))
+    check("45c. median open-to-merge hours and summed cost come from the row's PRs",
+          (wb.get("open_to_merge_h"), wb.get("output"), wb.get("usd"), wb.get("priced_prs"))
+          == (18.0, 600, 3.0, 2), json.dumps(wb))
+    check("45d. an old light-lane record joins by slug",
+          rows.get(("light", "routine"), {}).get("merged_prs") == 1
+          and rows[("light", "routine")]["escapes"] == 1, json.dumps(rows.get(("light", "routine"))))
+    unk = rows.get(("unknown", "unknown"), {})
+    check("45e. no candidate unit and a fork PR land in unknown, across repos too",
+          (unk.get("merged_prs"), unk.get("escapes")) == (2, 1), json.dumps(unk))
+    check("45f. the later of several branch-matching units wins (PR 5 is Tier B)",
+          wb.get("merged_prs") == 2 and rows.get(("workflow", "routine"), {}).get("merged_prs") == 0,
+          json.dumps(sorted(rows)))
+    zero = rows.get(("workflow", "A"), {})
+    check("45g. a lane/tier with gated work and no merged PR reports a null rate",
+          (zero.get("merged_prs"), zero.get("escapes_per_pr"), zero.get("open_to_merge_h"))
+          == (0, None, None), json.dumps(zero))
+    by_gate = {r["gate"]: r for r in out["escapes_by_gate"]}
+    check("45h. a revert and a trailer of one fixing PR count once",
+          by_gate.get("6-review", {}).get("escapes") == 1
+          and by_gate["6-review"]["prod_escapes"] == 1, json.dumps(out["escapes_by_gate"]))
+    check("45i. a trailer jira=K and a jira-bug K count once and the trailer's gate wins",
+          by_gate.get("2s", {}).get("escapes") == 1 and "5s" not in by_gate,
+          json.dumps(out["escapes_by_gate"]))
+    check("45j. a jira-bug supplies the gate only when the defect has no trailer or revert",
+          by_gate.get("6b", {}).get("escapes") == 1, json.dumps(out["escapes_by_gate"]))
+    check("45k. an edited trailer's later gate wins; a gate-less revert of the same PR joins it",
+          by_gate.get("none-could", {}).get("escapes") == 1 and "5s" not in by_gate
+          and "unclassified" not in by_gate,
+          json.dumps(out["escapes_by_gate"]))
+    check("45l. escapes of PRs outside the cohort or never merged are apart, in no rate",
+          out["out_of_cohort"] == 2
+          and sum(r["escapes"] for r in out["escapes_by_gate"]) == 4
+          and sum(r["escapes"] for r in out["delivery"]) == 4, json.dumps(out["out_of_cohort"]))
+    check("45m. a line failing section 5 is counted, never in the output",
+          out["unparseable"] == 2 and "not a record" not in json.dumps(out), str(out["unparseable"]))
+
+    allp = analyze.delivery_scorecard(dlog, glog, per_pr, days=None, now=D_NOW)
+    check("45n. without --days every merged PR is in the cohort",
+          allp["out_of_cohort"] == 1 and sum(r["merged_prs"] for r in allp["delivery"]) == 6,
+          json.dumps(allp["out_of_cohort"]))
+    proj = analyze.delivery_scorecard(dlog, glog, per_pr, days=30, project="nothing", now=D_NOW)
+    check("45o. --project filters on repo",
+          proj["delivery"] == [] and proj["escapes_by_gate"] == [] and proj["out_of_cohort"] == 0,
+          json.dumps(proj))
+    missing = analyze.delivery_scorecard(os.path.join(td, "no-delivery.jsonl"), glog, per_pr,
+                                         days=30, now=D_NOW)
+    check("45p. a missing delivery log gives empty lists",
+          missing["escapes_by_gate"] == [] and missing["out_of_cohort"] == 0
+          and all(r["merged_prs"] == 0 for r in missing["delivery"]), json.dumps(missing))
+
+    # AC17, end to end: transcripts with pr-link, the gate log and the delivery log together.
+    corpus = os.path.join(td, "e2e", "-Users-x-Projects-demo-app")
+    w(os.path.join(corpus, "s1.jsonl"), [
+        asst("msg_e", "2026-12-08T10:00:00.000Z", u=usage(out=70)),
+        {"type": "cost-state", "sessionId": "s1", "totalCostUSD": 4.0, "totalAPIDuration": 10,
+         "totalToolDuration": 0, "totalDuration": 10, "totalLinesAdded": 1,
+         "totalLinesRemoved": 0},
+        {"type": "pr-link", "prRepository": GH, "prNumber": 1,
+         "timestamp": "2026-12-08T10:01:00.000Z"},
+    ])
+    report = analyze.build_report(os.path.join(td, "e2e"), days=None,
+                                  claude_home=os.path.join(td, "no-home"),
+                                  gate_log_path=glog, delivery_log_path=dlog)
+    wb = {(r["lane"], r["tier"]): r for r in report["delivery"]}[("workflow", "B")]
+    check("45q. build_report populates .delivery and .escapes_by_gate with the transcript cost",
+          report["escapes_by_gate"] and wb["output"] == 70 and wb["usd"] == 4.0
+          and wb["priced_prs"] == 1 and report["drift"]["delivery_log_unparseable"] == 2
+          and report["out_of_cohort"] == 1, json.dumps(wb))
+    absent = analyze.build_report(os.path.join(td, "e2e"), days=None,
+                                  claude_home=os.path.join(td, "no-home"),
+                                  gate_log_path=os.path.join(td, "no-log.jsonl"),
+                                  delivery_log_path=os.path.join(td, "no-delivery.jsonl"))
+    check("45r. no logs: empty lists and a zero drift count",
+          absent["delivery"] == [] and absent["escapes_by_gate"] == []
+          and absent["drift"]["delivery_log_unparseable"] == 0, json.dumps(absent["delivery"]))
+
+
+def defect_section(td):
+    """Defect identity (D6): escaped PR in every key, jira joins across keys, repo case."""
+    glog = os.path.join(td, "defect-gates.jsonl")
+    w(glog, [])
+
+    def card(records, per_pr=None):
+        path = os.path.join(td, "defect-delivery.jsonl")
+        w(path, records)
+        return analyze.delivery_scorecard(path, glog, per_pr or {}, days=None, now=D_NOW)
+
+    def total(out):
+        return sum(r["escapes"] for r in out["delivery"])
+
+    out = card([d_merged(10, "feat/x", "2026-12-10T00:00:00Z"),
+                d_merged(11, "feat/y", "2026-12-10T00:00:00Z"),
+                d_escape(10, "trailer", "50", fixing_pr=50),
+                d_escape(11, "trailer", "50", fixing_pr=50)])
+    check("46a. two escaped PRs from one fixing PR are two defects",
+          total(out) == 2, json.dumps(out["delivery"]))
+    out = card([d_merged(10, "feat/x", "2026-12-10T00:00:00Z"),
+                d_merged(11, "feat/y", "2026-12-10T00:00:00Z"),
+                d_escape(10, "revert", sha("f")), d_escape(11, "revert", sha("f"))])
+    check("46b. one revert commit naming two PRs is two defects",
+          total(out) == 2, json.dumps(out["delivery"]))
+    out = card([d_merged(12, "feat/x", "2026-12-10T00:00:00Z"),
+                d_escape(12, "revert", sha("f"), fixing_pr=60, ts="2026-12-17T01:00:00+00:00"),
+                d_escape(12, "trailer", "60", fixing_pr=60, jira="ABC-7", gate="2s")])
+    check("46c. a jira-less revert and a trailer carrying jira for the same fixing PR are one",
+          total(out) == 1 and [g["gate"] for g in out["escapes_by_gate"]] == ["2s"],
+          json.dumps(out["escapes_by_gate"]))
+    out = card([d_merged(1, "feat/x", "2026-12-10T00:00:00Z", gh_repo="demo/app"),
+                d_escape(1, "jira-bug", "PAY-1", jira="PAY-1", gh_repo="Demo/App")],
+               per_pr={"Demo/App#1": {"output": 5, "usd": 1.0}})
+    row = out["delivery"][0] if out["delivery"] else {}
+    both = card([d_merged(5, "feat/x", "2026-12-10T00:00:00Z", gh_repo="owner/repo")],
+                per_pr={"Owner/Repo#5": {"output": 5, "usd": 1.0, "cache_read": 1},
+                        "owner/repo#5": {"output": 7, "usd": 2.0}})["delivery"][0]
+    check("46e. per_pr entries that differ only in case are summed, not overwritten",
+          (both["output"], both["usd"], both["priced_prs"]) == (12, 3.0, 1), json.dumps(both))
+    out2 = card([d_merged(41, "feat/x", "2026-12-10T00:00:00Z"),
+                 d_escape(41, "jira-bug", "WEB-7", jira="WEB-7", gate="2d-data", prod="yes",
+                          ts="2026-12-17T01:00:00+00:00"),
+                 d_escape(41, "trailer", "50", fixing_pr=50, jira="WEB-7",
+                          ts="2026-12-17T02:00:00+00:00")])
+    check("46f. gate and prod fall back to the jira-bug record when no trailer carries them",
+          total(out2) == 1 and out2["escapes_by_gate"] == [
+              {"gate": "2d-data", "escapes": 1, "prod_escapes": 1}], json.dumps(out2["escapes_by_gate"]))
+    # Owner's call at review: an escape is an escaped PR, unless Jira keys tell bugs apart.
+    out3 = card([d_merged(50, "feat/x", "2026-12-10T00:00:00Z"),
+                 d_escape(50, "revert", sha("f"), fixing_pr=51, ts="2026-12-17T01:00:00+00:00"),
+                 d_escape(50, "trailer", "52", fixing_pr=52, gate="5s",
+                          ts="2026-12-17T02:00:00+00:00")])
+    check("46g. a revert and a later re-land trailer of one escaped PR are one escape",
+          total(out3) == 1 and [g["gate"] for g in out3["escapes_by_gate"]] == ["5s"],
+          json.dumps(out3["escapes_by_gate"]))
+    out4 = card([d_merged(41, "feat/x", "2026-12-10T00:00:00Z"),
+                 d_escape(41, "jira-bug", "WEB-7", jira="WEB-7", gate="5s",
+                          ts="2026-12-17T01:00:00+00:00"),
+                 d_escape(41, "revert", sha("f"), fixing_pr=45, ts="2026-12-17T02:00:00+00:00")])
+    check("46h. a Jira Bug and a trailer-less revert of its PR are one escape",
+          total(out4) == 1 and [g["gate"] for g in out4["escapes_by_gate"]] == ["5s"],
+          json.dumps(out4["escapes_by_gate"]))
+    out5 = card([d_merged(41, "feat/x", "2026-12-10T00:00:00Z"),
+                 d_escape(41, "jira-bug", "WEB-7", jira="WEB-7"),
+                 d_escape(41, "jira-bug", "WEB-8", jira="WEB-8")])
+    check("46i. two Jira keys on one escaped PR are two escapes",
+          total(out5) == 2, json.dumps(out5["delivery"]))
+    check("46d. repo names join case-insensitively, escapes and cost alike",
+          total(out) == 1 and out["out_of_cohort"] == 0 and row.get("priced_prs") == 1,
+          json.dumps(out))
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         # build_report reads the gate log by default. Aim that default at a file that does not
         # exist, so no test depends on (or reads) the developer's real ~/.claude/gate-log.jsonl.
         os.environ["GATE_LOG"] = os.path.join(td, "absent", "gate-log.jsonl")
+        os.environ["DELIVERY_LOG"] = os.path.join(td, "absent", "delivery-log.jsonl")
 
         # --- 1. Deduplication: the single most important correctness rule ------
         # One API response is written as N lines (one per content block), each
@@ -1970,6 +2215,9 @@ def main():
               s["drift"]["unknown_types"] == {}, json.dumps(s["drift"]["unknown_types"]))
         check("44b. session-owner account ids never reach the output",
               "SENTINEL" not in json.dumps(s), "account id leaked")
+
+        delivery_section(td)
+        defect_section(td)
 
     print()
     failed = [n for n, ok in results if not ok]

@@ -14,9 +14,13 @@ EXPECTED_ALLOW = [
     "Bash(mkdir:*)", "Bash(find:*)", "Bash(grep:*)",
     "Bash(npm test:*)", "Bash(npm run:*)", "Bash(yarn test:*)", "Bash(yarn run:*)",
     "Bash(ls:*)", "Bash(cd:*)", "Bash(touch:*)", "Bash(codex-audit:*)", "Bash(gate-log:*)",
+    "Bash(escape-scan add:*)",
 ]
+# `escape-scan scan` runs gh and git against a repo path an agent could name: only `add` is
+# allowlisted, and a broader escape-scan entry would cover `scan` too.
 FORBIDDEN_ALLOW = ["Bash", "Bash(*)", "Bash(npm:*)", "Bash(yarn:*)", "Bash(mv:*)",
-                   "Bash(cp:*)", "Bash(uv:*)"]
+                   "Bash(cp:*)", "Bash(uv:*)", "Bash(escape-scan:*)", "Bash(escape-scan *)",
+                   "Bash(escape-scan scan:*)"]
 
 DIRECT = {"npx", "pnpx", "bunx", "uvx"}
 VIA_SUBCOMMAND = {"pnpm": {"dlx"}, "yarn": {"dlx"}, "bun": {"x"}, "npm": {"exec", "x"}}
@@ -109,6 +113,10 @@ class AllowlistTests(unittest.TestCase):
 
     def test_allow_is_exactly_the_agreed_list(self):
         self.assertEqual(sorted(self.perms["allow"]), sorted(EXPECTED_ALLOW))
+
+    def test_only_escape_scan_add_is_allowed(self):
+        self.assertEqual([e for e in self.perms["allow"] if "escape-scan" in e],
+                         ["Bash(escape-scan add:*)"])
 
     def test_allow_has_no_duplicates(self):
         allow = self.perms["allow"]

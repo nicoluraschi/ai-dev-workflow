@@ -31,11 +31,15 @@ Show the draft to the user and ask them to confirm the personality section, whic
 
 ## Review mode
 
+**Report scope.** A gate call never gets the full report: the light lane (`trivial-lane-check`) and `feature-workflow` phase 5 get blockers and majors only (step 5), the trivial lane gets the screenshot check below. The full report, minors and proposals included, is for the user's own request outside a gate ("review this screen", "how does this look").
+
+**Screenshot check (trivial lane).** Step 1 at **360px and 1280px** only, on the changed screens, and drive the changed flow the caller names, on a local app only (`verify-change` *How it runs* step 5); then three checks, each a `blocker` when it fails: the screen renders (no blank page or error overlay), there is no horizontal overflow, and the changed flow can be completed. No other step-2 check, no step 2b (Web Interface Guidelines fetch), step 3 (subjective pass) or step 4 (proposals). The report is step 5's clean line or its `blocker` rows, plus what could not be reached.
+
 ### 1. Look at it
 
 Never review UI from source alone. Open the actual page in the browser and capture it at **360px, 768px and 1280px**. Screenshot every state you can reach: default, loading, empty, error, no-results, form validation. If a state cannot be reached, say so — a state you could not find is very often a state that does not exist, and that is itself the finding.
 
-**Who looks.** In the main session, steps 1–4 run inside the `ui-reviewer` agent: it takes the screenshots, does the checks and returns text plus the screenshot paths. The main session never reads an image — each one is re-read on every later turn, and `hooks/main-context-images.py` denies it. Relay the agent's Findings, Proposals, Not checked, Web Interface Guidelines and Principles applied sections to the user **verbatim** — no paraphrase, no dropped rows — then give the screenshot paths for the user to open. Inside a subagent, do the steps yourself.
+**Who looks.** In the main session, steps 1–4 run inside the `ui-reviewer` agent: it takes the screenshots, does the checks and returns text plus the screenshot paths. The main session never reads an image — each one is re-read on every later turn, and `hooks/main-context-images.py` denies it. Relay the agent's Findings, Proposals, Not checked, Web Interface Guidelines and Principles applied sections (those it returns) to the user **verbatim** — no paraphrase, no dropped rows — then give the screenshot paths for the user to open. Inside a subagent, do the steps yourself.
 
 ### 2. Objective checks
 
@@ -126,7 +130,7 @@ Output a table, ordered by impact, then one sentence naming the single change wi
   - `blocker`: a changed flow cannot be completed or read (an unreachable state, a keyboard trap, content hidden by overflow at 360px, body text contrast below 4.5:1).
   - `major`: any other failed objective check from step 2 (target size, labels, a value not in the contract, a missing loading/empty/error state).
   - `minor`: the subjective pass and labelled preferences.
-- **Blockers and majors only**, when the caller asks for it (the light lane and feature-workflow phase 5 do): leave out the `minor` rows, end the table with `Minors omitted: <n>`, and draw step 4's top three from the rows reported. With only minors, the report is the 🟢 line plus that count.
+- **Blockers and majors only** at the light lane's and phase 5's gate calls (*Report scope*): leave out the `minor` rows, end the table with `Minors omitted: <n>`, and draw step 4's top three from the rows reported. With only minors, the report is the 🟢 line plus that count.
 - **Evidence** is a measured value or a screenshot reference, never "it feels cluttered."
 - **Why it matters** names the rule or the user consequence. If neither can be named, the finding is taste — drop it or label it explicitly as a preference.
 - Cap the report at **8 findings**. A list of thirty gets ignored. If there are more, say how many were left out and why these eight came first.

@@ -23,8 +23,9 @@ From the request, establish:
 - **Which job**: `ui-review` review mode (default), its Step 0 (screens for a new design
   contract), and/or driving the affected screen for `feature-workflow` phase 5. Do every job the
   request names.
-- **Report scope**: full (default), or blockers and majors only when the request says so, as
-  `ui-review` step 5 describes.
+- **Report scope**: full (default: the developer's own request outside a gate), blockers and
+  majors only, or the screenshot check, when the request says so, as `ui-review` *Report scope*
+  describes.
 - **Where** it runs: the URL given, else infer from `package.json` scripts, `Procfile.dev`,
   `bin/dev`, the repo's AGENTS.md or README. If the app is not running and you cannot tell how to
   reach it, stop and say so — never review from code alone.
@@ -39,7 +40,9 @@ the project's design contract, `references/principles.md`, `references/patterns.
 its review mode: step 1 (capture), 2 (objective checks, measured), 2b (Web Interface
 Guidelines), 3 (subjective pass), 4 (proposals). That skill decides what is checked; this agent
 only changes who looks. Use `evaluate_script` for every number you report (contrast, target size,
-overflow) and the accessibility snapshot for structure.
+overflow) and the accessibility snapshot for structure. The screenshot check follows
+`ui-review` *Screenshot check* instead: 360 and 1280px, the named changed flow always driven, its
+three blocker checks, no 2b, 3 or 4.
 
 **No design contract** (`ui-review` Step 0): do not review. Draft the contract from
 `ui-review/assets/design-template.md` as Step 0 describes — code plus 3–4 screenshots — and
@@ -54,7 +57,7 @@ promised.
 
 The one exception is a missing design contract: then **Draft contract** is the whole return.
 Otherwise the caller relays sections 1–5 and 7 to the developer **verbatim**, so write them to be read
-as-is.
+as-is. The screenshot check returns only sections 1 (`blocker` rows or the clean line), 3, 5 and 6.
 
 1. **Findings** — `ui-review` step 5's table, every row in the report scope (cap 8), each with its
    Severity and Evidence (measured value or screenshot file name), then its one best-ratio

@@ -27,7 +27,6 @@ MODEL = "/Users/x/Projects/app/app/models/invoice_line.rb"
 JOB = "/Users/x/Projects/app/app/jobs/report_job.rb"
 
 QUERY_LOOP = "def run\n  User.where(active: true).each { |u| puts u.name }\nend\n"
-JUST_LOOP = "def run\n  [1,2,3].each { |n| puts n }\nend\n"
 NEW_ACTION = "class FooController < ApplicationController\n  def index\n    render json: {}\n  end\nend\n"
 
 results = []
@@ -569,8 +568,8 @@ def commit_gate_cases(td):
 
     sd, t = owed("b6", mig)
     p = run(stop(transcript=t), sd)
-    check("B6. data-integrity owed in a repo: Stop still blocks",
-          p.returncode == 2 and "data-integrity" in p.stderr and "migration-safety" in p.stderr,
+    check("B6. migration-safety owed in a repo: Stop still blocks",
+          p.returncode == 2 and "migration-safety" in p.stderr and "data-integrity" not in p.stderr,
           f"rc={p.returncode} {p.stderr[:200]}")
     p = run(bash("git commit -m x", transcript=t), sd)
     check("B6b. and it is not moved to the commit", p.returncode == 0, f"rc={p.returncode}")
@@ -937,29 +936,29 @@ def main():
         codes = [run(stop(transcript=t), sd).returncode for _ in range(4)]
         check("R6. loop guard releases", codes[0] == 2 and codes[-1] == 0, f"{codes}")
 
-        # --- new: data-integrity + migration-safety, and the security de-dup ---
+        # --- migration-safety, and the security de-dup; data-integrity is design-time only ---
         sd = fresh(td, "n1")
         run(post(MIGRATION), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        owes_data = "data-integrity" in p.stderr
+        no_data = "data-integrity" not in p.stderr
         owes_mig = "migration-safety" in p.stderr
         no_sec = "security-audit" not in p.stderr
-        check("N1. migration owes data-integrity + migration-safety, NOT security",
-              p.returncode == 2 and owes_data and owes_mig and no_sec,
-              f"data={owes_data} mig={owes_mig} nosec={no_sec}")
+        check("N1. migration owes migration-safety only: NOT data-integrity, NOT security",
+              p.returncode == 2 and no_data and owes_mig and no_sec,
+              f"nodata={no_data} mig={owes_mig} nosec={no_sec}")
 
         sd = fresh(td, "n2")
         run(post(PAY_MIGRATION), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        check("N2. payment migration owes all three",
-              all(s in p.stderr for s in ("security-audit", "data-integrity", "migration-safety")),
-              p.stderr[:160])
+        check("N2. payment migration owes security-audit and migration-safety, not data-integrity",
+              all(s in p.stderr for s in ("security-audit", "migration-safety"))
+              and "data-integrity" not in p.stderr, p.stderr[:160])
 
         sd = fresh(td, "n3")
         run(post(MODEL), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        check("N3. model owes data-integrity but not migration-safety",
-              p.returncode == 2 and "data-integrity" in p.stderr and "migration-safety" not in p.stderr,
+        check("N3. model owes neither data-integrity nor migration-safety",
+              "data-integrity" not in p.stderr and "migration-safety" not in p.stderr,
               p.stderr[:160])
 
         # --- one grouped message, and partial satisfaction ---
@@ -970,33 +969,32 @@ def main():
 
         sd = fresh(td, "n5")
         run(post(PAY_MIGRATION), sd)
-        t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit", "migration-safety"], offset=60)
+        t = transcript_with(os.path.join(sd, "t.jsonl"), ["security-audit"], offset=60)
         p = run(stop(transcript=t), sd)
-        check("N5. satisfying two leaves only the third named",
-              p.returncode == 2 and "data-integrity" in p.stderr
-              and "security-audit" not in p.stderr and "migration-safety" not in p.stderr,
-              p.stderr[:200])
+        check("N5. satisfying one leaves only the other named",
+              p.returncode == 2 and "migration-safety" in p.stderr
+              and "security-audit" not in p.stderr, p.stderr[:200])
 
         sd = fresh(td, "n6")
         run(post(PAY_MIGRATION), sd)
         t = transcript_with(os.path.join(sd, "t.jsonl"),
-                            ["security-audit", "migration-safety", "data-integrity"], offset=60)
+                            ["security-audit", "migration-safety"], offset=60)
         p = run(stop(transcript=t), sd)
-        check("N6. satisfying all three allows stop", p.returncode == 0, f"rc={p.returncode}")
+        check("N6. satisfying both allows stop", p.returncode == 0, f"rc={p.returncode}")
 
         # --- notify tier never blocks ---
         sd = fresh(td, "n7")
         r = run(post(JOB, tool="Write", content=QUERY_LOOP), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        check("N7. notify-only (perf/observability) does not block",
+        check("N7. notify-only (observability) does not block",
               p.returncode == 0, f"rc={p.returncode} err={p.stderr[:120]}")
-        check("N7b. notify injects context at PostToolUse",
-              "performance-review" in r.stdout or "observability" in r.stdout, r.stdout[:160])
+        check("N7b. notify injects observability at PostToolUse, and no performance-review",
+              "observability" in r.stdout and "performance-review" not in r.stdout, r.stdout[:160])
 
-        # --- performance heuristic is narrow on purpose ---
+        # --- the phase-5 performance reminder is gone ---
         sd = fresh(td, "n8")
-        r = run(post(PLAIN, tool="Write", content=JUST_LOOP), sd)
-        check("N8. a loop without a query does not trigger performance",
+        r = run(post(PLAIN, tool="Write", content=QUERY_LOOP), sd)
+        check("N8. a query inside a loop gets no performance-review reminder",
               "performance-review" not in r.stdout, r.stdout[:160])
 
         sd = fresh(td, "n9")
@@ -1007,15 +1005,15 @@ def main():
         # --- per-skill override ---
         sd = fresh(td, "n10")
         run(post(PAY_MIGRATION), sd)
-        open(os.path.join(sd, "s1.skip.data-integrity"), "w").close()
+        open(os.path.join(sd, "s1.skip.migration-safety"), "w").close()
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
         check("N10. per-skill override silences one, keeps the rest",
-              p.returncode == 2 and "data-integrity" not in p.stderr
+              p.returncode == 2 and "migration-safety" not in p.stderr
               and "security-audit" in p.stderr, p.stderr[:200])
 
         sd = fresh(td, "n11")
         run(post(PAY_MIGRATION), sd)
-        for sk in ("security-audit", "data-integrity", "migration-safety"):
+        for sk in ("security-audit", "migration-safety"):
             open(os.path.join(sd, f"s1.skip.{sk}"), "w").close()
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
         check("N11. overriding every owed skill allows stop", p.returncode == 0, f"rc={p.returncode}")
@@ -1047,7 +1045,7 @@ def main():
 
         sd = fresh(td, "n15")
         run(post(PAY_MIGRATION), sd)
-        sk = os.path.join(sd, "s1.skip.data-integrity")
+        sk = os.path.join(sd, "s1.skip.migration-safety")
         open(sk, "w").close()
         age(sk, SKIP_TTL + 600)
         run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
@@ -1144,7 +1142,7 @@ def main():
         p_two = run(stop(session="../evil-two",
                          transcript=transcript_with(os.path.join(sd, "t2.jsonl"))), sd)
         check("N22d2. the other is still blocked -- one audit did not satisfy both",
-              p_two.returncode == 2 and "data-integrity" in p_two.stderr,
+              p_two.returncode == 2 and "migration-safety" in p_two.stderr,
               f"rc={p_two.returncode} {p_two.stderr[:200]}")
 
         # N23. the same hostile id must map to the SAME file across calls, or nothing accumulates
@@ -1205,14 +1203,13 @@ def main():
         sd = fresh(td, "m5")
         run(post(os.path.join(repo_on_branch, "db/migrate/20260101_add_flag.rb")), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        check("M5. data-integrity + migration-safety still owed (directory match)",
-              "data-integrity" in p.stderr and "migration-safety" in p.stderr, p.stderr[:240])
+        check("M5. migration-safety still owed (directory match), data-integrity not",
+              "migration-safety" in p.stderr and "data-integrity" not in p.stderr, p.stderr[:240])
 
         sd = fresh(td, "m6")
-        run(post(os.path.join(repo_on_branch, "app/models/invoice_line.rb")), sd)
+        run(post(os.path.join(repo_on_branch, "app/models/book.rb")), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        check("M6. app/models/ still owes data-integrity",
-              "data-integrity" in p.stderr, p.stderr[:200])
+        check("M6. app/models/ owes nothing", p.returncode == 0, f"rc={p.returncode} {p.stderr[:200]}")
 
         sd = fresh(td, "m7")
         p = run(post(os.path.join(repo_on_branch, "app/jobs/report_job.rb"),
@@ -1220,25 +1217,17 @@ def main():
         check("M7. observability still notified on app/jobs/ (content requirement intact)",
               "observability" in p.stdout, p.stdout[:220])
 
-        # A .md must still reach the CONTENT requirements -- only the path ones are skipped.
-        sd = fresh(td, "m8")
-        p = run(post(os.path.join(repo_on_branch, "docs/notes.md"), content=QUERY_LOOP), sd)
-        check("M8. a .md still reaches content_all (performance-review)",
-              "performance-review" in p.stdout, p.stdout[:220])
-
-        # M10/M11. Two `paths` patterns are anchored with a leading slash -- "/models/" and
-        # "/api/" -- and only ever matched because the path was absolute. Relativizing it turned a
-        # BLOCK-tier requirement silently off for any repo with a top-level models/ (Django,
-        # SQLAlchemy, Go) or api/. That is the under-blocking direction, the one the docstring says
-        # must never happen.
-        for d in ("models", "api"):
-            os.makedirs(os.path.join(repo_on_branch, d), exist_ok=True)
-
         sd = fresh(td, "m10")
+        os.makedirs(os.path.join(repo_on_branch, "models"), exist_ok=True)
         run(post(os.path.join(repo_on_branch, "models/user.py")), sd)
         p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-        check("M10. a top-level models/ still owes data-integrity",
-              "data-integrity" in p.stderr, p.stderr[:200])
+        check("M10. a top-level models/ owes nothing", p.returncode == 0,
+              f"rc={p.returncode} {p.stderr[:200]}")
+
+        # M11. The "/api/" pattern is anchored with a leading slash and only ever matched because
+        # the path was absolute. Relativizing it turned the requirement silently off for any repo
+        # with a top-level api/. That is the under-reminding direction.
+        os.makedirs(os.path.join(repo_on_branch, "api"), exist_ok=True)
 
         sd = fresh(td, "m11")
         p = run(post(os.path.join(repo_on_branch, "api/handlers.py"), content=NEW_ACTION), sd)
@@ -1366,9 +1355,9 @@ def main():
         check("I5. ignoring one term does not hide another keyword in the same path",
               p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
 
-        p = gate(td, repo, "app/models/reading_session.rb", "i6")
+        p = gate(td, repo, "db/migrate/20260101_add_reading_session_notes.rb", "i6")
         check("I6. an ignore listed under one skill leaves the other skills gated",
-              p.returncode == 2 and "data-integrity" in p.stderr
+              p.returncode == 2 and "migration-safety" in p.stderr
               and "security-audit" not in p.stderr, f"rc={p.returncode} {p.stderr[:160]}")
 
         p = gate(td, repo, ".claude/audit-guard.json", "i7")
@@ -1396,67 +1385,33 @@ def main():
         check("I8. a malformed config is ignored and the gate still fires",
               p.returncode == 2 and "security-audit" in p.stderr, f"rc={p.returncode}")
 
-        # --- data-integrity on a model fires on a constraint signal, not on the path alone ---
-        # Phase-5 data-integrity ran ~33 times on model edits for one minor finding: a scope or a
-        # method is not the constraint surface. Schema and migration paths still always owe it.
-        def data_owed(fp, ti_extra, n):
+        # --- data-integrity is design-time only: nothing owes it after an edit ---
+        # Phase-5 data reviews accepted nothing in 29 runs (config audit 2026-12-17); finished code
+        # gets the repo's Verification checks. A migration still owes migration-safety.
+        def stop_after(fp, ti_extra, n):
             sd = fresh(td, n)
             ti = dict({"file_path": fp}, **ti_extra)
             run({"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": ti,
                  "session_id": "s1"}, sd)
-            p = run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
-            return p.returncode == 2 and "data-integrity" in p.stderr
+            return run(stop(transcript=transcript_with(os.path.join(sd, "t.jsonl"))), sd)
 
-        signals = ("has_many :lines", "belongs_to :invoice", "validates :amount, presence: true",
-                   "enum status: { open: 0, paid: 1 }", "before_save :normalise",
-                   "t.integer :qty, null: false", "after_create_commit :sync_ledger",
-                   "has_one_attached :cover", "accepts_nested_attributes_for :lines",
-                   "name: Mapped[str] = mapped_column(String(50))", "email: { allowNull: false }",
-                   "  optional: false", "  uniqueness: true,", "  nullable=False,",
-                   "server_default=text('0')", "User.hasMany(Post, { onDelete: 'CASCADE' })",
-                   "@ManyToOne(() => User)", "name = CharField(max_length=50)")
-        hits = [s for i, s in enumerate(signals)
-                if data_owed(MODEL, {"new_string": s}, f"d1-{i}")]
-        check("D1. a model edit adding an association/validation/enum/callback/constraint owes "
-              "data-integrity", hits == list(signals), f"hit only {hits}")
+        book = "/Users/x/Projects/app/app/models/book.rb"
+        quiet = ((book, "validates :title, presence: true"), (book, "has_many :chapters"),
+                 (book, ""), ("/Users/x/Projects/app/models/user.py",
+                              "org = models.ForeignKey(Org, on_delete=models.CASCADE)"),
+                 ("/Users/x/Projects/app/db/schema.rb", "t.integer :qty, null: false"),
+                 ("/Users/x/Projects/app/prisma/schema.prisma", "model Book { id Int @id }"))
+        owed_any = [fp for i, (fp, s) in enumerate(quiet)
+                    if stop_after(fp, {"new_string": s} if s else {}, f"d1-{i}").returncode != 0]
+        check("D1. model constraint edits, schema.rb and .prisma owe nothing", not owed_any,
+              f"owed: {owed_any}")
 
-        quiet = "scope :recent, -> { order(:created_at) }\n\ndef total\n  lines.sum(:amount)\nend\n"
-        check("D2. a model edit with only a scope and a method owes no data-integrity",
-              not data_owed(MODEL, {"new_string": quiet}, "d2"))
-
-        check("D3. removing a validation from a model still owes data-integrity",
-              data_owed(MODEL, {"old_string": "validates :amount, presence: true\n",
-                                "new_string": "\n"}, "d3"))
-
-        django = "/Users/x/Projects/app/models/user.py"
-        check("D4. a Django ForeignKey or unique field owes data-integrity",
-              data_owed(django, {"new_string": "org = models.ForeignKey(Org, on_delete=models.CASCADE)"}, "d4a")
-              and data_owed(django, {"new_string": "email = models.EmailField(unique=True)"}, "d4b"))
-
-        plain_change = "def change\n  add_column :books, :note, :text\nend\n"
-        always = (MIGRATION, "/Users/x/Projects/app/db/schema.rb",
-                  "/Users/x/Projects/app/prisma/schema.prisma")
-        missed = [fp for i, fp in enumerate(always)
-                  if not data_owed(fp, {"new_string": plain_change}, f"d5-{i}")]
-        check("D5. migration, schema.rb and .prisma owe data-integrity with no constraint keyword",
-              not missed, f"missed {missed}")
-
-        check("D6. a model edit with no readable text still owes data-integrity",
-              data_owed(MODEL, {}, "d6"))
-
-        check("D7. an association that is only unchanged Edit context owes no data-integrity",
-              not data_owed(MODEL, {"old_string": "belongs_to :user\n",
-                                    "new_string": "belongs_to :user\n\ndef total\n  0\nend\n"},
-                            "d7"))
-
-        twice = "  validates :name, presence: true\n"
-        check("D8. removing one of two identical validation lines still owes data-integrity",
-              data_owed(MODEL, {"old_string": twice + "end\n" + twice,
-                                "new_string": twice + "end\n"}, "d8"))
-
-        check("D9. an Edit that only adds a blank line owes no data-integrity",
-              not data_owed(MODEL, {"old_string": "has_many :lines\nend\n",
-                                    "new_string": "has_many :lines\n\nend\n"}, "d9"))
+        p = stop_after(MIGRATION, {"new_string": "def change\n  add_column :books, :note, :text\nend\n"},
+                       "d2")
+        check("D2. a migration owes migration-safety and nothing else",
+              p.returncode == 2 and "migration-safety" in p.stderr
+              and "data-integrity" not in p.stderr and "security-audit" not in p.stderr,
+              f"rc={p.returncode} {p.stderr[:200]}")
 
         # --- B9: a refusal names the gate and asks for the human, it never prints the recipe ---
         def recipe_free(text, sd):

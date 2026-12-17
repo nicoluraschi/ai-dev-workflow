@@ -27,7 +27,8 @@ quality, say so and leave it alone.
 
 ## Ground rules
 
-- **Read-only.** Analyse and report. Never edit config, never delete a transcript.
+- **Read-only.** Analyse and report. Never edit config, never delete a transcript. The one
+  write is `escape-scan scan`'s append to the delivery log (Step 1).
 - **Evidence or silence.** Every finding names the session, the tool or the command, and
   the tokens or minutes. No impressions.
 - **Don't re-derive what the script computed.** It already produces the numbers; spend the
@@ -37,8 +38,18 @@ quality, say so and leave it alone.
 ## Step 1 — Measure
 
 ```bash
+escape-scan scan <repo-path> --days 30     # once per product repo, before analyze.py
 python3 ~/.claude/skills/usage-audit/scripts/analyze.py --days 30 > /tmp/usage.json
 ```
+
+`escape-scan scan` reads the repo's merged PRs (`gh`) and the reverts on its fetched default
+branch (`git`), and appends `merged` and `escape` records to `~/.claude/delivery-log.jsonl`
+(or `$DELIVERY_LOG`), the one file this audit writes; a rescan adds nothing new. Give it the
+same `--days` as `analyze.py` (1 to 365; it has no `0`). It exits non-zero with one stderr
+line when `gh` or the fetch fails: report that repo as unscanned, never as escape-free. A
+clean scan ends with one stderr summary line of counters (`bad_trailer`, `skipped_untrusted`,
+`orphan_revert`, `malformed`, `branch_unknown`, …): keep each repo's line for area 11. In the
+public checkout the guard blocks these reads, so the developer runs both commands with `!`.
 
 `--days 0` covers everything; `--project <substring>` narrows to one repo — it filters the
 Codex runs by their `cwd` too. `--project-dir <path>` adds that checkout's CLAUDE.md to the
@@ -58,6 +69,7 @@ validates rather than assumes, and reports what it could not account for:
 .drift.unmeasured_resumes       SendMessage resumes of an implementer (counted, not measured)
 .drift.unknown_types            record types the parser does not know
 .drift.gate_log_unparseable     gate-log lines that are not a valid record (skipped)
+.drift.delivery_log_unparseable delivery-log lines that are not a valid record (skipped)
 ```
 
 **Non-zero `unknown_types` means the format moved.** Say so in the report, name the types,
@@ -96,7 +108,7 @@ Totals are close to meaningless. The units that matter:
 - **Per session** — `.sessions[].context_per_message` is the average context carried per
   message. This is the context-bloat signal: it rises as a session accumulates.
 
-## Step 5 — Work the ten areas
+## Step 5 — Work the eleven areas
 
 **1. Fixed per-session cost** (`.fixed_context`). What every session pays before any work
 happens: global CLAUDE.md, skill descriptions, command and agent descriptions, project
@@ -250,6 +262,37 @@ rejected: a gate whose findings are mostly untriaged has no measured value yet, 
   text: a quote that does not describe the unit's change is a misclassification. Report the
   share of `unknown` beside any claim about the mix.
 
+**11. Delivery scorecard** (`.delivery[]` and `.escapes_by_gate[]`, read from the delivery log
+or `--delivery-log`). What the gates are for: how many merged PRs escaped. The cohort is the PRs
+merged inside `--days`; an escape counts when its PR is in the cohort, whenever it was found.
+An escape is an escaped PR: its records (a revert, an `Escapes:` trailer, a Jira Bug) count once
+per Jira key, or once per PR when none carries a key.
+
+- **`.delivery[]`**, one row per lane and tier (the lane and tier of the unit whose gate-log
+  branch matches the PR's, `unknown` when none does or the PR came from a fork): `lane`, `tier`,
+  `merged_prs`, `escapes`, `escapes_per_pr` (`null` at zero merged PRs), `prod_escapes` (escapes
+  marked `prod=yes`), `open_to_merge_h` (median hours from open to merge), and from `.per_pr`
+  `output` tokens and `usd` summed over `priced_prs`, the PRs that have a cost.
+- **`.escapes_by_gate[]`**: `gate` (the gate id named at fix time as the one that should have
+  caught it, `none-could`, or `unclassified` when none was named), `escapes`, `prod_escapes`.
+- **`out_of_cohort`**: escapes of PRs merged before the window or never recorded as merged.
+  Report the count; it enters no rate.
+
+Every report carries both, on every run: the scorecard as a table, one row per lane and tier,
+and the escapes-by-gate list beneath it, even when every count is zero.
+
+- **State the run count behind every rate.** Each `escapes_per_pr` goes out with its
+  `merged_prs`; a row under ten merged PRs is a floor, not a rate. `usd` covers `priced_prs`,
+  not `merged_prs`: say so when they differ.
+- **Escapes are a floor.** Only reverts, trusted trailers and Jira Bugs on own sites are seen.
+  Many `unclassified` means the trailers are missing their `gate=`, not that the gates work.
+  Report every non-zero counter from Step 1's scan summary lines beside the scorecard: a
+  `bad_trailer` is an escape the floor lost.
+- A gate with escapes in its row is a gate to inspect, not to cut or add: set it beside its
+  area 10 cost and findings first.
+- Check `.drift.delivery_log_unparseable` first; units logged before `gate-log` stamped
+  `branch` land in `unknown`. Two repos with one basename share rows (`references/schema.md`).
+
 ## Step 6 — Report
 
 Findings ranked by estimated impact, highest first. Each one:
@@ -265,6 +308,8 @@ Recommendation: <what to change, or explicitly "leave this alone">
 
 Close with:
 
+- **The delivery scorecard** (area 11): the table, the escapes-by-gate list, `out_of_cohort`
+  and the scan counters, on every run, even when no finding came from them.
 - **The lens** chosen in step 3 and why.
 - **What is already efficient** — name it, so it does not get "optimised" later.
 - **Confidence**, including any `drift` that limits it.

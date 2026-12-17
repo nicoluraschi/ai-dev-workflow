@@ -23,6 +23,9 @@ from datetime import datetime, timezone
 
 GATES = ("1s", "1b", "2s", "2d-data", "2d-perf", "2b", "5s", "5-data", "5-migration",
          "5-perf", "5-obs", "5-ui", "5-verify", "5q", "6-review", "6b", "trivial-check")
+# Gates that no longer run (phase-5 data and perf reviews, replaced by the repo's Verification
+# checks): `add` refuses them, while their stored records still validate for the scorecard.
+RETIRED_GATES = ("5-data", "5-perf")
 LANES = ("workflow", "light", "trivial")
 TIERS = ("routine", "B", "A")
 SOURCES = ("claude", "codex", "import")
@@ -34,6 +37,12 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 TRIPLE = re.compile(r"^-?\d+,-?\d+,-?\d+$")
 # A trigger is the feature-workflow clause quoted to name a Tier A/B: a sentence, not a spec.
 TRIGGER_MAX = 300
+
+# A branch name as the delivery log stores it too (docs/design/2026-12-escape-ledger.md section
+# 5): no leading dash, so it can never read as an option when it reaches git or gh.
+BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/-]{1,200}")
+# Read-only plumbing only: no fsmonitor hook runs, and a bare repository is not guessed at.
+GIT_SAFE = ["git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 # Same shape codex-audit accepts for a thread id read back from a ledger.
 THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -108,6 +117,9 @@ def validate_record(rec):
             raise GateLogError(field, "must be a non-empty single line without control characters")
     if "pr" in rec:
         _count("pr", rec["pr"])
+    if "branch" in rec and not (isinstance(rec["branch"], str)
+                                and BRANCH.fullmatch(rec["branch"])):
+        raise GateLogError("branch", "must match [A-Za-z0-9._/-]{1,200}, no leading dash")
     if "thread" in rec and not (isinstance(rec["thread"], str)
                                 and THREAD_ID.fullmatch(rec["thread"])):
         raise GateLogError("thread", "must look like a Codex thread id")
@@ -141,6 +153,18 @@ def git_common_dir(cwd):
 def repo_name(cwd):
     """Basename of the main checkout, so every worktree of one repo reports as one repo."""
     return os.path.basename(os.path.dirname(git_common_dir(cwd)))
+
+
+def current_branch(cwd):
+    """The checked-out branch, or None on a detached HEAD, outside a repo, or for a name the
+    log would refuse. It never fails a `gate-log add`: the stamp is a convenience for the join."""
+    try:
+        out = subprocess.run(GIT_SAFE + ["symbolic-ref", "-q", "--short", "HEAD"], cwd=cwd,
+                             capture_output=True, text=True)
+    except OSError:
+        return None
+    name = out.stdout.strip() if out.returncode == 0 else ""
+    return name if BRANCH.fullmatch(name) else None
 
 
 def append_record(rec, path):
@@ -246,6 +270,9 @@ def manual_record(args):
     for field in ("gate", "lane", "tier", "slug"):
         if getattr(args, field) is None:
             raise GateLogError(field, "required")
+    if args.gate in RETIRED_GATES:
+        raise GateLogError("gate", f"{args.gate!r} is retired: phase 5 runs the repo's "
+                                   "Verification checks instead")
     rec = {"ts": now_iso(), "repo": repo_name(os.getcwd()), "slug": args.slug,
            "lane": args.lane, **classification(args.tier, args.trigger), "gate": args.gate}
     if args.pr is not None:
@@ -275,6 +302,9 @@ def cmd_add(args):
     else:
         rec = manual_record(args)
         validate_record(rec)
+    branch = current_branch(os.getcwd())
+    if branch:
+        rec["branch"] = branch
     append_record(rec, log_path())
 
 

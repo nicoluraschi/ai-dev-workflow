@@ -56,13 +56,13 @@ a sensitive surface.
   repo): a backstop; don't wait for it.
 
 ## Automatic gates (beyond security)
-Fire on what the change *is* (a hook decides, not memory): `data-integrity` on any schema or
-migration change, or a model constraint change (2d, phase 5); `migration-safety` on `db/migrate/`
-(owns migrations; `data-integrity` only their constraints); `performance-review` Tier B at 2d,
-phase 5 only on a perf signal; `observability` on a new endpoint, job or integration, written in
-phase 4, audited in phase 5 only on that signal. `audit-guard.py` blocks on path signals
-(security, schema, migration) and on a model's constraint lines; its perf/obs prompts are
-reminders, not blocks.
+Fire on what the change *is* (a hook decides, not memory): `data-integrity` at 2d on a
+data-model change and `performance-review` at 2d for Tier B, design only, each proposing the
+deterministic check the plan should add; `migration-safety` on `db/migrate/` (phase 5);
+`observability` on a new endpoint, job or integration, written in phase 4, audited in phase 5
+only on that signal. Finished code gets the repo's `## Verification` checks for the areas it
+touches, not an AI opinion; a missing row is a gap to report, never a block. `audit-guard.py`
+blocks on path signals (security, migration); its obs prompt is a reminder.
 
 ## Skills that need you to ask
 They need intent only I have: `codebase-onboarding`, `adopt-project-layer`, `new-project`,

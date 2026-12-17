@@ -31,6 +31,7 @@ import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
+import delivery_log   # the delivery-log record format has one definition
 import gate_log   # the gate-log record format and gate list have one definition
 
 BLOCK_HOURS = 5
@@ -1423,8 +1424,174 @@ def gate_scorecard(log_path, days=None, project=None):
     return out, unparseable
 
 
+# --- Delivery scorecard ------------------------------------------------------
+# docs/design/2026-12-escape-ledger.md: merged PRs and the defects traced to them, per lane and
+# tier, beside what the PR cost. Counts, ids and times only; it never judges a gate.
+UNKNOWN = "unknown"
+
+
+def _join_index(gate_log_path):
+    """(repo, branch) -> [(moment, order, lane, tier)] from the gate log (D3).
+
+    A record joins by its stored `branch`; an old light or trivial record, which has none, by its
+    slug. A record that carries no tier takes the unit's latest earlier one.
+    """
+    records, _ = read_gate_log(gate_log_path)
+    units = {}
+    for order, (moment, rec) in enumerate(records):
+        units.setdefault((rec["repo"], rec["slug"]), []).append((moment, order, rec))
+    index = {}
+    for (repo, _), items in units.items():
+        tier = None
+        for moment, order, rec in sorted(items, key=lambda t: (t[0], t[1])):
+            tier = rec.get("tier") or tier
+            branch = rec.get("branch") or (
+                rec["slug"] if rec["lane"] in ("light", "trivial") else None)
+            if branch:
+                index.setdefault((repo, branch), []).append(
+                    (moment, order, rec["lane"], tier or UNKNOWN))
+    return index
+
+
+def _lane_tier(index, merged):
+    """The (lane, tier) a merged PR shipped in: the latest gate record at or before the merge."""
+    if merged["head_branch"] == UNKNOWN:
+        return UNKNOWN, UNKNOWN
+    at = parse_ts(merged["merged_at"])
+    found = [c for c in index.get((merged["repo"], merged["head_branch"]), []) if c[0] <= at]
+    if not found:
+        return UNKNOWN, UNKNOWN
+    _, _, lane, tier = max(found, key=lambda c: (c[0], c[1]))
+    return lane, tier
+
+
+def _defects(escapes):
+    """One entry per escape (D6): the record that supplies gate and prod, and the escaped PR.
+
+    An escape is an escaped PR (owner's call at review), unless Jira keys tell its bugs apart:
+    the key is the record's Jira key, else the escaped PR's only Jira key when it has exactly
+    one, else (repo, escaped PR). So a revert and a later re-land trailer, or a Jira Bug and a
+    trailer-less revert, count once. Gate and prod each come from the latest trailer or revert
+    record that carries the field, so a later gate-less revert never erases a trailer's; when
+    none carries it, the latest jira-bug record that does.
+    """
+    def jira_of(rec):
+        return rec.get("jira") or (rec["ref"] if rec["source"] == "jira-bug" else None)
+
+    keys_of_pr = {}
+    for r in escapes:
+        if jira_of(r):
+            keys_of_pr.setdefault((r["gh_repo"].lower(), r["pr"]), set()).add(jira_of(r))
+    groups = {}
+    for order, rec in enumerate(escapes):
+        escaped = (rec["gh_repo"].lower(), rec["pr"])
+        only = keys_of_pr.get(escaped, set())
+        jira = jira_of(rec) or (next(iter(only)) if len(only) == 1 else None)
+        key = ("jira", jira) if jira else ("pr",) + escaped
+        groups.setdefault(key, []).append((parse_ts(rec["ts"]), order, rec))
+    out = []
+    for members in groups.values():
+        members.sort(key=lambda m: (m[0], m[1]))
+        primary = [m for m in members if m[2]["source"] != "jira-bug"] or members
+        defect = {k: v for k, v in primary[-1][2].items() if k not in ("gate", "prod")}
+        for field in ("gate", "prod"):
+            # Latest trailer/revert carrying the field, else the latest jira-bug carrying it.
+            for pool in (primary, members):
+                carrying = [m[2][field] for m in pool if field in m[2]]
+                if carrying:
+                    defect[field] = carrying[-1]
+                    break
+        out.append(defect)
+    return out
+
+
+def delivery_scorecard(delivery_log_path, gate_log_path, per_pr, days=None, project=None,
+                       now=None):
+    """Rows per (lane, tier), escapes per gate, and the escapes outside the cohort.
+
+    The cohort is the PRs merged in the last `days`. An escape counts when its PR is in it,
+    whenever it was found; one whose PR is outside it, or was never recorded as merged, is
+    counted apart in `out_of_cohort` and in no rate.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)) if days else None
+    records, unparseable = delivery_log.read_records(delivery_log_path)
+    records = [r for r in records if not (project and project not in r["repo"])]
+    # GitHub names are case-insensitive; the records keep the case they were written with and
+    # only the joins fold it.
+    merged = {(r["gh_repo"].lower(), r["pr"]): r for r in records
+              if r["kind"] == "merged" and not (cutoff and parse_ts(r["merged_at"]) < cutoff)}
+    folded = {}
+    for k, v in per_pr.items():
+        into = folded.setdefault(k.lower(), {})
+        for field, value in v.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                into[field] = into.get(field, 0) + value
+    per_pr = folded
+    index = _join_index(gate_log_path)
+
+    def blank():
+        return {"merged_prs": 0, "escapes": 0, "prod_escapes": 0, "_hours": [], "output": 0,
+                "usd": 0.0, "priced_prs": 0}
+
+    rows, lane_of = {}, {}
+    _, mix = gate_units(gate_log_path, days=days, project=project)
+    for lane, tiers in mix.items():
+        for tier in tiers:
+            rows.setdefault((lane, tier), blank())
+    for key, rec in merged.items():
+        lane_of[key] = _lane_tier(index, rec)
+        row = rows.setdefault(lane_of[key], blank())
+        row["merged_prs"] += 1
+        opened, closed = parse_ts(rec["opened_at"]), parse_ts(rec["merged_at"])
+        row["_hours"].append(max(0.0, (closed - opened).total_seconds() / 3600))
+        cost = per_pr.get(f"{rec['gh_repo']}#{rec['pr']}".lower())
+        if cost:
+            row["priced_prs"] += 1
+            row["output"] += cost.get("output", 0)
+            row["usd"] += cost.get("usd", 0.0)
+
+    by_gate, out_of_cohort = {}, 0
+    for defect in _defects([r for r in records if r["kind"] == "escape"]):
+        key = (defect["gh_repo"].lower(), defect["pr"])
+        if key not in merged:
+            out_of_cohort += 1
+            continue
+        row = rows[lane_of[key]]
+        row["escapes"] += 1
+        gate = by_gate.setdefault(defect.get("gate", "unclassified"),
+                                  {"escapes": 0, "prod_escapes": 0})
+        gate["escapes"] += 1
+        if defect.get("prod") == "yes":
+            row["prod_escapes"] += 1
+            gate["prod_escapes"] += 1
+
+    def order(item):
+        (lane, tier), _ = item
+        lanes = list(gate_log.LANES) + [UNKNOWN]
+        tiers = list(gate_log.TIERS) + [UNKNOWN]
+        return lanes.index(lane), tiers.index(tier)
+
+    delivery = []
+    for (lane, tier), row in sorted(rows.items(), key=order):
+        hours = row.pop("_hours")
+        delivery.append({
+            "lane": lane, "tier": tier, "merged_prs": row["merged_prs"],
+            "escapes": row["escapes"],
+            "escapes_per_pr": row["escapes"] / row["merged_prs"] if row["merged_prs"] else None,
+            "prod_escapes": row["prod_escapes"],
+            "open_to_merge_h": round(statistics.median(hours), 2) if hours else None,
+            "output": row["output"], "usd": round(row["usd"], 4),
+            "priced_prs": row["priced_prs"]})
+    gate_order = list(delivery_log.GATE_IDS) + ["unclassified"]
+    escapes_by_gate = [{"gate": gate, **by_gate[gate]}
+                       for gate in sorted(by_gate, key=gate_order.index)]
+    return {"delivery": delivery, "escapes_by_gate": escapes_by_gate,
+            "out_of_cohort": out_of_cohort, "unparseable": unparseable}
+
+
 def build_report(root, days=None, project=None, claude_home=None, codex_root=None,
-                 project_dir=None, gate_log_path=None):
+                 project_dir=None, gate_log_path=None, delivery_log_path=None):
     """Assemble the full JSON report the skill reads."""
     report = analyze_corpus(root, days=days, project=project)
     for session in report["sessions"]:
@@ -1442,6 +1609,13 @@ def build_report(root, days=None, project=None, claude_home=None, codex_root=Non
     report["drift"]["gate_log_unparseable"] = bad
     report["gate_units"], report["tier_mix"] = gate_units(
         gate_log_path or gate_log.log_path(), days=days, project=project)
+    delivered = delivery_scorecard(delivery_log_path or delivery_log.log_path(),
+                                   gate_log_path or gate_log.log_path(), report["per_pr"],
+                                   days=days, project=project)
+    report["delivery"] = delivered["delivery"]
+    report["escapes_by_gate"] = delivered["escapes_by_gate"]
+    report["out_of_cohort"] = delivered["out_of_cohort"]
+    report["drift"]["delivery_log_unparseable"] = delivered["unparseable"]
     return report
 
 
@@ -1460,11 +1634,15 @@ def main(argv=None):
                         help="repo checkout whose CLAUDE.md adds to the fixed cost")
     parser.add_argument("--gate-log", default=None,
                         help="gate log to read (default: $GATE_LOG or ~/.claude/gate-log.jsonl)")
+    parser.add_argument("--delivery-log", default=None,
+                        help="delivery log to read "
+                             "(default: $DELIVERY_LOG or ~/.claude/delivery-log.jsonl)")
     args = parser.parse_args(argv)
 
     report = build_report(args.root, days=args.days or None, project=args.project,
                           claude_home=args.claude_home, codex_root=args.codex_root,
-                          project_dir=args.project_dir, gate_log_path=args.gate_log)
+                          project_dir=args.project_dir, gate_log_path=args.gate_log,
+                          delivery_log_path=args.delivery_log)
     json.dump(report, sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
     return 0

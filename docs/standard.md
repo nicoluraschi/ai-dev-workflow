@@ -41,8 +41,9 @@ the repo *are* the live config and can't quietly diverge from what actually runs
 - **Trivial** — a short plan, then TDD, ending at `trivial-lane-check`. That skill has the
   authority to say *this was never trivial* and move the work to a heavier lane.
 - **Light** — routine work with new behaviour and no Tier A/B trigger, whatever its size: a plan
-  in chat, TDD, then `trivial-lane-check`, a live check of the change in the running app
-  (`verify-change`), the IMPL security audit and one `/code-review`.
+  in chat, TDD, then `trivial-lane-check` (which includes a live check of the change in the
+  running app, `verify-change`), one `/code-review medium --max-findings 5`, then the IMPL
+  security audit (5s).
 - **Tier A / B** — the spec-driven lifecycle, through `feature-workflow`. Size is not a trigger:
   risk is what a change touches, not how many lines it has.
 
@@ -50,7 +51,8 @@ The phases themselves are in the [README](../README.md#-a-piece-of-work-end-to-e
 structural choice worth explaining here: **Verify ("does it work?") and Review ("is it good?")
 are separate phases, in that order.** Any check whose *output* is a code change — the
 implementation security audit, `ui-review`, independent QA — has to run before the check whose
-*input* is the code. A review of a diff that is about to change is wasted work. That is not
+*input* is the code. A review of a diff that is about to change is wasted work. The light lane
+is the exception: there 5s runs after `/code-review`. That is not
 "verification first" as a matter of taste; QA was the first test of whether the rule generalises,
 and it did.
 
@@ -77,7 +79,8 @@ mechanically rather than hope for.
 Review skills fire on **what the change is**, not on either of us remembering them — blocking on
 an unambiguous path signal, only reminding on a content heuristic.
 
-**Security is the one with no conditions.** Three phases, mandatory in both lanes. A Critical
+**Security is the one with no conditions.** Three phases, in all three lanes: the trivial lane gets IMPL only
+on a sensitive surface, and the light lane folds SPEC and DESIGN into its triage. A Critical
 finding stops the work. **Depth scales, and a mechanism makes that true:** a four-question triage
 (reachability, data, trust boundary, primitives). Any yes → FULL. **Any maybe → FULL.** All four
 no → a one-line narrow verdict. Re-audits cover only the hunks that moved plus the previous
@@ -217,7 +220,8 @@ coverage, because it changes *who is checking* rather than *how much*.
 ### 3.6 Review
 
 Verify and Review are separate phases. `trivial-lane-check` closes the "small change" bypass. A hook
-refuses to let a PR open before the review its tier requires has produced a citable result.
+reminds, right before a PR opens, which review its tier requires; `audit-guard.py` refuses the
+commit, push or PR while an IMPL security audit is owed.
 `ui-review` is mandatory before any user-facing change is called done, and it measures in a real
 browser rather than agreeing with me.
 

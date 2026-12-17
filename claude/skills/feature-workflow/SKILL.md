@@ -34,8 +34,8 @@ changes (a new dependency, a data model appears), not at every gate.
   since its two sides can deploy apart; adds a dependency; introduces a new subsystem, a new
   external integration included.
 - **Routine:** neither of the above. It does not belong in this skill: it takes the light lane
-  (CLAUDE.md *Default loop*). That includes a new nullable, unconstrained column (`data-integrity`
-  and `migration-safety` still fire on its path) and a new interface only this repo consumes.
+  (CLAUDE.md *Default loop*). That includes a new nullable, unconstrained column (`migration-safety`
+  still fires on its path, and the repo's Data and Migrations checks run on it) and a new interface only this repo consumes.
   Size is not a trigger — a large routine diff is split into PRs, not escalated.
 
 Name the tier by quoting the clause above that triggers it. No clause to quote → routine. That
@@ -62,8 +62,8 @@ Triples are `blocker,major,minor`; omitted counts are 0. Map each gate's own sca
 Critical / BLOCKER / 🔴; `major` = High / MAJOR / 🟠 or a `/code-review` correctness finding;
 `minor` = the rest. `--accepted` counts findings fixed or absorbed. Add `--skipped` for a gate that
 was due and not run. A delta re-audit is its own call. Gate ids: `1s` `2s` `5s` (security-audit),
-`2d-data` `2d-perf`, `5-data` `5-migration` `5-perf` `5-obs` `5-ui` (phase 5 audits), `5-verify`, `5q`,
-`6-review` (`/code-review`).
+`2d-data` `2d-perf`, `5-migration` `5-obs` `5-ui` (phase 5 audits), `5-verify`, `5q`,
+`6-review` (`/code-review`). `5-data` and `5-perf` are retired: `gate-log add` refuses them.
 
 ## Asking the human — one round per gate, not one question at a time
 
@@ -119,7 +119,8 @@ Codex. AI review covers only: logic bugs in the changed lines; drift from the ac
 and cases left without a test; security *logic* (authorization, tenancy, IDOR); API and data-model
 design. `security-audit` works the security seam at 1s / 2s / 5s and is never dropped as "noise" —
 but it stays on that seam and does not re-report scanner findings. `data-integrity` and
-`performance-review` work the design seam at 2d / 5.
+`performance-review` work the design seam at 2d only; finished code gets the repo's Verification
+checks (phase 5).
 
 ## Codex as independent auditor
 
@@ -262,7 +263,8 @@ second opinions on a stuck decision, outside any gate, are described there too.
 - After its verdict: `gate-log add --gate 2s …`.
 
 ## 2d. Conditional design reviews (data + performance)
-Unlike 1s/2s, these fire on what the change *is*; `hooks/audit-guard.py` also enforces them.
+Unlike 1s/2s, these fire on what the change *is*. They are the only AI review of data and
+performance: phase 5 runs the repo's deterministic checks instead.
 
 - **Data model touched** (new table, relationship, constraint, or a migration): invoke
   `data-integrity`, **DESIGN phase** — FKs, uniqueness, CHECK constraints, soft-delete semantics,
@@ -271,9 +273,12 @@ Unlike 1s/2s, these fire on what the change *is*; `hooks/audit-guard.py` also en
 - **Tier B** (new subsystem, data model, or public API contract): invoke `performance-review`,
   **DESIGN phase** — hot paths, N+1 shapes, fan-out, cache invalidation. A query problem is
   cheapest to catch here, in the plan, before the code exists.
+- Each ends with its **Deterministic check to add**: when the repo's `## Verification` table has
+  no command for its area, the catalogue tool to adopt. Add it to the plan as a task, listed in
+  the brief's item 4 as a new dependency for the human to approve.
 - Record whatever either one blocks on in the spec's §4 Decisions before the CHECKPOINT below.
   `data-integrity` also writes its verdict there, recommendations counted:
-  `2d-data: <verdict> — <n> accepted, <n> rejected, <n> deferred` (phase 5's CONFORMANCE reads it).
+  `2d-data: <verdict> — <n> accepted, <n> rejected, <n> deferred`.
   Like 2s, they run while 2b works, and their plan edits wait for it.
 - After each verdict: `gate-log add --gate 2d-data …` or `--gate 2d-perf …`.
 
@@ -335,7 +340,7 @@ downgrading `security-audit`, and the same holds for the other audits.
   flag any drift.
 - **For any change that touches UI files**, invoke `ui-review` in review mode *here*, before the
   review phase. This is not optional — UI regressions are caught here, by measurement, not by
-  eye in review. Ask it for blockers and majors only (`ui-review` step 5), as the light lane does.
+  eye in review. Ask it for blockers and majors only, as every gate call does (`ui-review` *Report scope*).
 - For frontend changes, also drive the affected screen — in the same `ui-reviewer` launch as
   `ui-review`, never with screenshots in this session — and report what you observed,
   not just that tests pass. Put the observable UI criteria and their drive steps in that brief,
@@ -346,33 +351,32 @@ downgrading `security-audit`, and the same holds for the other audits.
   repo's `verify` recipe (UI criteria already driven in the launch above, or in one launch of
   their own when the diff has no UI files), checks at most 3 criteria, and offers to draft a
   recipe when the repo has none.
+- **Verification checks, not AI review, for finished code.** After the suite, before the security
+  audit below so a fix they cause is audited, run the repo's declared checks for the areas the
+  diff touches, as `new-project`'s `references/verification-contract.md` *Running the checks at a
+  gate* says; a row that only runs tests the full suite above already ran is named as covered,
+  not run again. A failing check is fixed like a red suite. A missing table, or a touched area with
+  no row, is a gap: report it in this phase's output and the PR's **Review** line, never block on
+  it.
 - **Security audit — mandatory, every change, every tier.** Invoke the `security-audit` skill,
   **IMPL phase**, on the diff; pass the phase, the repo path and diff command (`git diff main` if uncommitted), the spec path, and
   on a re-audit the previous findings. Relay its return verbatim. Keep it on the security-logic seam — authorization, tenancy, IDOR,
   trust boundaries — not what SAST already flags. Any 🔴 Critical finding **blocks**: fix it and
   re-audit the affected code before phase 6.
-- **Schema or migration touched, or a model's constraint surface** (an association, validation,
-  enum, callback, or a null/default/unique/FK constraint added or removed; a scope or method is
-  not) → `data-integrity` on that surface, plus `migration-safety` for anything under
-  `db/migrate/` (locking, backfill, reversibility, and whether schema and code can deploy
-  independently). Both are hook-enforced: the turn will not end until they have run. When §4's
-  `2d-data:` line shows 0 rejected and 0 deferred and the plan's data model has not changed since,
-  `data-integrity` runs in **CONFORMANCE** mode with the spec and plan paths: a full review only on
-  what drifted from the plan, one line otherwise. Log it as `5-data` either way.
-- **Perf and obs run only on a signal**, at either tier, and so does `data-integrity` on a model
-  file. Read the added and removed lines of
+- **Migration touched** (anything under `db/migrate/` or `migrations/`) → `migration-safety`
+  (locking, backfill, reversibility, and whether schema and code can deploy independently).
+  Hook-enforced: the turn will not end until it has run.
+- **Obs runs only on a signal**, at either tier. Read the added and removed lines of
   `git diff -U0 <base>` — the base branch against the working tree, so uncommitted phase-4 work
-  counts; no signal → the audit is not due: write `<gate> no signal` on the
+  counts; no signal → the audit is not due: write `5-obs no signal` on the
   triage brief's item 7 and log nothing (`--skipped` means due and not run).
-- **Perf signal** (a query, a loop doing I/O, a job, a cache, or an external call added or
-  changed) → `performance-review`, **IMPL phase** on the diff: N+1s, unbounded queries, missing
-  indexes, work inside loops.
 - **Obs signal** (a new endpoint, job class or external integration) → `observability` in
   **AUDIT mode** on the diff: is the failure path logged, does the error reach Sentry, is there a
   metric for the thing that matters.
-- **Gate: everything must be green before phase 6.** A red suite means fix, then re-verify.
-- At triage, log each audit above that ran (`5s`, `5-data`, `5-migration`, `5-perf`, `5-obs`,
-  `5-ui`, `5-verify`), with `--accepted` counting what was fixed.
+- **Gate: everything must be green before phase 6.** A red suite or a failing Verification check
+  means fix, then re-verify.
+- At triage, log each audit above that ran (`5s`, `5-migration`, `5-obs`, `5-ui`, `5-verify`),
+  with `--accepted` counting what was fixed.
 
 ## 5q. Independent QA (never without the human's yes)
 The `qa` agent is the most expensive step in this workflow, and only the human decides whether a
@@ -443,8 +447,9 @@ own commit.
   tests for the files a fix touched. Never start the full suite while a review is running or its
   fixes are pending: a run that predates the last fix is spent. After the last fix, if any fix
   changed code, run the full suite once in the lefthook form `verification-before-completion`
-  names, re-check coverage on the changed code, and re-run only the `verify-change` criteria whose
-  code a fix changed. This holds inline and for an `implementer` in fix mode.
+  names, re-check coverage on the changed code, re-run the Verification checks for the areas a fix
+  touched, and re-run only the `verify-change` criteria whose code a fix changed. This holds
+  inline and for an `implementer` in fix mode.
 - CHECKPOINT: human arbitrates the triage before the PR is opened. Open with the approval brief, triage form.
 
 ## 7. Close

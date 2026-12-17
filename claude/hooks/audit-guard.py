@@ -67,7 +67,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import Counter
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -120,31 +119,10 @@ def clamp_retry(raw):
         return RETRY_SECONDS
     return v if math.isfinite(v) and 0 < v <= RETRY_MAX_SECONDS else RETRY_SECONDS
 
-# A query-ish call and a loop-ish construct in the same written text. Deliberately narrow:
-# the classic N+1 is far better caught by reading a plan (feature-workflow gate 2d) or by
-# /code-review at phase 6 than by grepping a diff. This is a safety net, not the main net.
-QUERY_RE = r"\.where\(|\.find\(|\.find_by|\.pluck\(|\.joins\(|\.includes\(|\bSELECT\s|\.all\b"
-LOOP_RE = r"\.each\b|\.map\b|\.flat_map\b|\bfor\s+\w+\s+in\b|\bwhile\b"
-
-# The constraint surface of a model file: associations, validations, enums, callbacks and column
-# constraints (Rails), field and constraint declarations (Django, SQLAlchemy, Sequelize, TypeORM).
-# A model edit owes data-integrity only when one of these is added OR removed -- phase-5
-# data-integrity ran ~33 times on model edits for one minor finding, because a scope or a method is
-# not the constraint surface. Options are listed on their own because an edit to a continuation
-# line (`  optional: false`) carries no association or validation keyword.
-CONSTRAINT_RE = (
-    r"\b(belongs_to|has_many|has_one|has_and_belongs_to_many|enum|counter_cache|inverse_of)\b",
-    r"\b(has_one_attached|has_many_attached|accepts_nested_attributes_for)\b",
-    r"\bvalidates?(_\w+)?\b",
-    r"\b(before|after|around)_(validation|save|create|update|destroy|commit|rollback)(_commit)?\b",
-    r"\b(dependent|null|nullable|default|server_default|unique|unique_together|constraints|"
-    r"foreign_key|primary_key|touch|optional|required|uniqueness|presence|length|inclusion|"
-    r"numericality|allow_nil|allow_blank|ondelete|onDelete|allowNull|index)\s*[:=]",
-    r"\b\w*Field\(|\b(ForeignKey|UniqueConstraint|CheckConstraint|on_delete)\b",
-    r"\b(Column|relationship|mapped_column)\(",
-    r"\.(hasMany|hasOne|belongsTo|belongsToMany)\(",
-    r"@(ManyToOne|OneToMany|OneToOne|ManyToMany|Column|PrimaryGeneratedColumn|Unique|Index)\b",
-)
+# Phase-5 data-integrity and performance-review are gone (config audit 2026-12-17: 0 accepted in
+# 29 runs). Data and performance get AI review at design time (feature-workflow 2d, before any
+# edit, so no "ran after the last edit" rule could count it); finished code gets the repo's own
+# Verification checks. Neither is owed here any more.
 
 # ---------------------------------------------------------------------------
 # The whole sensitivity surface. Tune here if a gate proves noisy in your repos.
@@ -155,9 +133,9 @@ REQUIREMENTS = [
         "enforce": "block",
         "why": "auth / money / secrets surface",
         "tools": EDIT_TOOLS,
-        # NB: `migration` and `schema` deliberately live under data-integrity instead,
-        # so an ordinary migration does not also owe a security audit. One on a payments
-        # table still matches `payment` here and correctly owes both.
+        # NB: `migration` and `schema` are deliberately not keywords here, so an ordinary
+        # migration owes only migration-safety. One on a payments table still matches
+        # `payment` here and correctly owes both.
         "paths": ("auth", "session", "login", "signin", "sign_in", "signup", "sign_up",
                   "password", "passwd", "token", "jwt", "oauth", "saml",
                   "crypto", "encrypt", "decrypt", "secret", "credential", "signature",
@@ -168,21 +146,6 @@ REQUIREMENTS = [
         # audit-guard.json is matched by name, before any ignore term is cut: see load_ignores().
         "basenames": ("dockerfile", "docker-compose.yml", "docker-compose.yaml", "nginx.conf",
                       "audit-guard.json"),
-    },
-    {
-        "skill": "data-integrity",
-        "enforce": "block",
-        "why": "schema or migration change",
-        "tools": EDIT_TOOLS,
-        "paths": ("db/migrate", "migrations/", "schema.rb", "structure.sql", ".prisma"),
-    },
-    {
-        "skill": "data-integrity",
-        "enforce": "block",
-        "why": "model constraint change",
-        "tools": EDIT_TOOLS,
-        "paths": ("app/models/", "/models/"),
-        "signal_any": CONSTRAINT_RE,
     },
     {
         "skill": "migration-safety",
@@ -199,13 +162,6 @@ REQUIREMENTS = [
         "paths": ("app/controllers/", "app/jobs/", "app/workers/", "app/services/", "/api/"),
         "content_any": (r"\bdef\s+\w+", r"ApplicationJob", r"Sidekiq::Worker",
                         r"<\s*ApplicationController"),
-    },
-    {
-        "skill": "performance-review",
-        "enforce": "notify",
-        "why": "a query and a loop in the same change",
-        "tools": {"Edit", "Write", "MultiEdit"},
-        "content_all": (QUERY_RE, LOOP_RE),
     },
 ]
 
@@ -261,24 +217,6 @@ def written_text(ti):
     return "\n".join(parts)
 
 
-def changed_text(ti):
-    """The lines this tool call added or removed, or None when it carries no text at all. For an
-    Edit that is the lines only one side of old_string/new_string has, counting repeats --
-    removing a validation is a constraint change too, and an association that is only unchanged
-    context is not. A Write or notebook cell has no old side: all of it."""
-    parts = [ti[k] for k in ("content", "new_source") if isinstance(ti.get(k), str)]
-    seen = bool(parts)
-    edits = ti.get("edits")
-    pairs = [ti] + ([e for e in edits if isinstance(e, dict)] if isinstance(edits, list) else [])
-    for p in pairs:
-        old, new = p.get("old_string"), p.get("new_string")
-        seen = seen or isinstance(old, str) or isinstance(new, str)
-        old = Counter(old.splitlines() if isinstance(old, str) else [])
-        new = Counter(new.splitlines() if isinstance(new, str) else [])
-        parts += list(((old - new) + (new - old)).elements())
-    return "\n".join(parts) if seen else None
-
-
 # Extensions whose PATH cannot itself carry a security surface. A .md is prose: the content
 # requirements still see it, only the keyword-in-path ones are skipped. This is what stopped a
 # memory note called `no-edits-on-main-guard.md` from firing the blocking tier.
@@ -315,9 +253,9 @@ def locate(fp):
         rel = os.path.relpath(os.path.realpath(fp), os.path.realpath(root))
         if rel.startswith(".."):
             return None, fp
-        # Re-anchor with a leading slash: two patterns are written "/models/" and "/api/", and they
-        # only ever matched because the path was absolute. Without this, relativizing turns the
-        # BLOCK-tier data-integrity requirement silently off for any repo with a top-level models/.
+        # Re-anchor with a leading slash: a pattern written "/api/" only ever matched because the
+        # path was absolute. Without this, relativizing turns the observability reminder silently
+        # off for any repo with a top-level api/.
         return root, "/" + rel
     except Exception:
         return None, fp
@@ -371,11 +309,11 @@ def path_hit(req, low, base, ignore=()):
     return any(p in low for p in req.get("paths", ()))
 
 
-def matches(req, fp, text, tool, rel=None, ignore=(), changed=None):
+def matches(req, fp, text, tool, rel=None, ignore=()):
     """`rel` is repo_relative(fp), computed ONCE by the caller. Resolving it per requirement meant
     five `git rev-parse` subprocesses per edit for an identical answer -- measured 19ms -> 67ms --
     and five independent timeout=5 calls, so a wedged git could stall the hook for 25s.
-    `ignore` is this requirement's terms from load_ignores(); `changed` is changed_text()."""
+    `ignore` is this requirement's terms from load_ignores()."""
     if tool not in req["tools"]:
         return False
     # Keywords are matched against the path RELATIVE to the checkout, so a branch or session
@@ -387,8 +325,8 @@ def matches(req, fp, text, tool, rel=None, ignore=(), changed=None):
         # Prose does not satisfy a PATH requirement, full stop. An earlier draft let a requirement
         # that also has a content test fall through to that test -- which is backwards: it made
         # `observability` MORE likely to fire on a .md under app/controllers/, not less. A
-        # content-only requirement (performance-review has no `paths`) is unaffected either way,
-        # because this branch never applies to it.
+        # content-only requirement (one with no `paths`) would be unaffected either way, because
+        # this branch never applies to it.
         hit = False
     else:
         hit = path_hit(req, low, os.path.basename(low), ignore)
@@ -396,14 +334,6 @@ def matches(req, fp, text, tool, rel=None, ignore=(), changed=None):
         return False
     if "content_any" in req:
         if not text or not any(re.search(p, text) for p in req["content_any"]):
-            return False
-    if "content_all" in req:
-        if not text or not all(re.search(p, text) for p in req["content_all"]):
-            return False
-    if "signal_any" in req:
-        # Unlike content_any, a call carrying no text at all still owes the audit: the gate cannot
-        # see what changed, so it errs toward blocking.
-        if changed is not None and not any(re.search(p, changed) for p in req["signal_any"]):
             return False
     return True
 
@@ -653,7 +583,6 @@ def handle_post_tool_use(data):
     if not fp:
         allow()
     text = written_text(ti)
-    changed = changed_text(ti)
 
     session = safe_session(data.get("session_id"))
     s = load_state(session) or {}
@@ -664,7 +593,7 @@ def handle_post_tool_use(data):
     unshipped = None         # outside any checkout, or gitignored there: no commit will gate it
     ignores = load_ignores(root)
     for req in REQUIREMENTS:
-        if not matches(req, fp, text, tool, rel, ignores.get(req["skill"], ()), changed):
+        if not matches(req, fp, text, tool, rel, ignores.get(req["skill"], ())):
             continue
         skill = req["skill"]
         if silenced(session, skill):

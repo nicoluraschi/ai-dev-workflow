@@ -39,7 +39,8 @@ resolves the project's Ruby from `.tool-versions`. That's also what keeps the ta
 `cmd-alt-t` is the only mnemonic root free in both Zed's default-macos and VS Code keymaps.
 
 **Extensions aren't installed by hand**: `auto_install_extensions` installs Ruby, SQL,
-Dockerfile, TOML, Terraform, env and HTML on first launch. Zed's state, caches, extension
+Dockerfile, TOML, Terraform, env and HTML, plus the `ayu-darker` theme and `material-icon-theme`,
+on first launch. Zed's state, caches, extension
 binaries and history are machine-local and never tracked.
 
 `session.trust_all_worktrees` stays at Zed's default of `false`. Trusting a project lets it start
@@ -48,6 +49,7 @@ language servers and sync its own `.zed/settings.json`, so it stays a deliberate
 ## New Mac
 
 1. `brew install --cask zed` — the cask provides `/opt/homebrew/bin/zed`; there's no separate CLI step.
-2. Open Zed once so the declared extensions install.
-3. Run the gem block above.
-4. Click **Trust** the first time you open each project.
+2. `brew install --cask font-jetbrains-mono` — the buffer font; Zed falls back without it.
+3. Open Zed once so the declared extensions install.
+4. Run the gem block above.
+5. Click **Trust** the first time you open each project.

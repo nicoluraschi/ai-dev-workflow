@@ -13,7 +13,8 @@
       "Bash(cd:*)",
       "Bash(touch:*)",
       "Bash(codex-audit:*)",
-      "Bash(gate-log:*)"
+      "Bash(gate-log:*)",
+      "Bash(escape-scan add:*)"
     ],
     "deny": [],
     "ask": [

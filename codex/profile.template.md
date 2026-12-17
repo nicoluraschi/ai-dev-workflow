@@ -15,7 +15,12 @@ artifacts: docs/specs
 codex_reviewer: yes
 
 # Which Codex gates run here. `none` disables them all without answering `no` above.
-gates: 1b,2b
+# 6b runs only on Tier A work anyway.
+gates: 1b,2b,6b
+
+# Required in an out-of-repo profile (~/.config/ai-workflow/projects/<repo>.md): the repository
+# it belongs to. codex-audit refuses such a profile without it and prints the value to add.
+# repo_identity: <printed by codex-audit>
 
 # The file holding this project's verification commands — read, never duplicated here.
 commands_ref: AGENTS.md

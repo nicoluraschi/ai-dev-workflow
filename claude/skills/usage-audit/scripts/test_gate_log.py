@@ -328,7 +328,7 @@ LEDGER_FILES = {
 }
 
 SECTION5_KEYS = {"ts", "repo", "slug", "lane", "tier", "trigger", "gate", "pr", "thread", "found", "accepted",
-                 "rejected", "deferred", "human", "skipped", "rounds", "wall_s", "source"}
+                 "rejected", "deferred", "human", "skipped", "rounds", "wall_s", "source", "branch"}
 
 
 def write_ledgers(folder):
@@ -383,6 +383,45 @@ def main():
         check("1f. 5-verify is a valid gate",
               r.returncode == 0 and len(lines) == 1
               and json.loads(lines[0]).get("gate") == "5-verify", f"rc={r.returncode} {r.stderr}")
+
+        # Escape ledger AC12: `add` stamps the checkout's branch, when it is a valid one.
+        brepo = os.path.join(td, "branchy")
+        make_repo(brepo)
+        git(brepo, "checkout", "-q", "-b", "feat/stamp")
+        log = os.path.join(td, "ac12.jsonl")
+        r = run_cli(args_with(), brepo, log)
+        lines = read_lines(log)
+        check("12a. a record carries the checked-out branch",
+              r.returncode == 0 and lines and json.loads(lines[0]).get("branch") == "feat/stamp",
+              f"rc={r.returncode} {r.stderr} {lines}")
+        git(brepo, "checkout", "-q", "--detach")
+        r = run_cli(args_with(), brepo, log)
+        check("12b. a detached HEAD stores no branch",
+              r.returncode == 0 and "branch" not in json.loads(read_lines(log)[-1]),
+              f"rc={r.returncode} {r.stderr}")
+        git(brepo, "checkout", "-q", "-b", "feat/a@b")
+        r = run_cli(args_with(), brepo, log)
+        check("12c. a branch failing the pattern is omitted, the record still written",
+              r.returncode == 0 and "branch" not in json.loads(read_lines(log)[-1]),
+              f"rc={r.returncode} {r.stderr}")
+        import gate_log
+        old = {"ts": "2026-10-01T00:00:00+00:00", "repo": "acme", "slug": "demo",
+               "lane": "workflow", "tier": "B", "trigger": "adds a dependency", "gate": "5s",
+               "found": {"blocker": 0, "major": 0, "minor": 0},
+               "accepted": {"blocker": 0, "major": 0, "minor": 0}, "rejected": 0, "deferred": 0,
+               "human": 0, "skipped": False, "source": "claude"}
+        try:
+            gate_log.validate_record(old)
+            ok = True
+        except gate_log.GateLogError:
+            ok = False
+        check("12d. a record without branch still validates", ok)
+        try:
+            gate_log.validate_record(dict(old, branch="-x"))
+            bad = False
+        except gate_log.GateLogError as exc:
+            bad = "branch" in str(exc)
+        check("12e. a stored branch failing the pattern is refused", bad)
 
         # AC2: each bad call exits non-zero, names the field, and leaves the log alone.
         log = os.path.join(td, "ac2.jsonl")
@@ -615,6 +654,21 @@ def main():
         except gate_log.GateLogError:
             refused = True
         check("7r. validate_record refuses a trigger with control characters", refused)
+
+        # Phase-5 data and perf reviews were retired: no new record, old ones stay readable.
+        log = os.path.join(td, "retired.jsonl")
+        for gate in ("5-data", "5-perf"):
+            r = run_cli(args_with(gate=gate, lane="light", tier="routine", trigger=False),
+                        repo, log)
+            check(f"7s. gate-log add refuses the retired gate {gate}",
+                  r.returncode == 2 and "retired" in r.stderr and gate in r.stderr
+                  and not read_lines(log), f"rc={r.returncode} {r.stderr!r}")
+        try:
+            gate_log.validate_record(dict(legacy, gate="5-data"))
+            stored_ok = True
+        except gate_log.GateLogError as exc:
+            stored_ok = str(exc)
+        check("7t. a stored 5-data record still validates", stored_ok is True, str(stored_ok))
 
         # import-codex
         imp = os.path.join(td, "imp")

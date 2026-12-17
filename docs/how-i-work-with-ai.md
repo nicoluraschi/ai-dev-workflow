@@ -49,7 +49,8 @@ like a security audit, a UI review or test-driven development.
 
 The AI follows written instructions most of the time, not always. So the rules that matter are
 **enforced by hooks**, small scripts that can block an action. For example, no edits on the main
-branch, no commit while tests are red, and no ending a session while a security audit is owed.
+branch, no commit while tests are red, and no commit, push or PR while a security audit is owed
+(inside a repo, ending a session then only reminds).
 
 What stays mine: approving plans, product and taste calls, anything touching security or privacy,
 and the final merge. When in doubt, the agent stops and asks.

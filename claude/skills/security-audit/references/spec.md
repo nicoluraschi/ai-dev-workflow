@@ -14,7 +14,7 @@
    - **D**enial of service: Can the feature be made unavailable?
    - **E**levation of privilege: Can an actor gain capabilities they shouldn't have?
 4. **Rate each threat** using the output format below.
-5. **Produce security requirements** — Concrete, testable conditions the design must satisfy.
+5. **Produce security requirements** — Concrete, testable conditions the design must satisfy. Never write a requirement or acceptance criterion that re-asserts behaviour the change does not touch: each one names something this change adds, removes or alters. A new path to existing behaviour (a cache, middleware or job in front of it) alters it: name that path.
 
 ### Output — SPEC phase
 

@@ -89,6 +89,26 @@ preferences live in the developer's global config.
 Every CI check is runnable locally with one command, and the local hooks (see section 6) run them
 before a commit or push, so CI failures are rare.
 
+## Verification
+What this repo checks before a change ships, one row per area of the verification contract
+(`~/.claude/skills/new-project/references/verification-contract.md`): a command,
+`n/a — <reason>`, or `declined — <date>, <why>`.
+
+| Area | Check | Runs in |
+|---|---|---|
+| Performance | <TODO-confirm> | <pre-commit · pre-push · CI> |
+| Data and queries | <TODO-confirm> | |
+| Migrations | <TODO-confirm> | |
+| Security | <TODO-confirm> | |
+| Robustness | <TODO-confirm> | |
+| UI | <TODO-confirm> | |
+| Accessibility | <TODO-confirm> | |
+| Supply chain | <TODO-confirm> | |
+| API compatibility | <TODO-confirm> | |
+| Maintainability | <TODO-confirm> | |
+| Operability | <TODO-confirm> | |
+<conditional rows — LLM evals, Privacy, SEO and i18n — only when their trigger holds>
+
 ## Conventions
 - Tests — <framework from Step 0 — TODO-confirm>. Every feature has at least one test. Coverage
   minimum is <85 — TODO-confirm>% and enforced — don't lower it to pass a build.
@@ -326,9 +346,14 @@ Propose, and confirm with the human before adding any dependency:
   reproduce on their machine is a step that gets ignored.
 - **A third-party PR reviewer** (e.g. `.coderabbit.yaml`) is optional, not part of the layer. Offer it
   once; if taken, give it per-path instructions that match `.claude/rules/`.
+- **The verification contract** — read `references/verification-contract.md`. For each core area,
+  and each conditional one whose trigger holds, propose the catalogue's tool for this stack, or
+  `n/a — <reason>`; for a stack the catalogue lacks, follow its *A stack not in the catalogue*.
+  Each tool is a dependency: list them all in one proposal, with versions, for the human to
+  approve or strike. Wire the approved ones into the hooks and CI above.
 
-Then write the actual commands into the `AGENTS.md` Commands table and `docs/architecture.md`
-§ Quality tooling — those are the copies everything else reads.
+Then write the actual commands into the `AGENTS.md` Commands table, its `## Verification` table and
+`docs/architecture.md` § Quality tooling — those are the copies everything else reads.
 
 ### 7. Frontend extras — ONLY if Step 0 detected a frontend
 
@@ -418,8 +443,9 @@ covers it. Worktrees need none either: they live outside the repo at `~/worktree
   cause. Say which case this repo is in.
 - Give the human a **confirm checklist**: the pre-filled commands, the test framework and coverage
   minimum, the repo layout, the mission/purpose, the `codex_reviewer` answer,
-  the optional docs created or skipped, each per-area rule, and the `verify` recipe's boot and
-  drive commands. **Explicitly flag every
+  the optional docs created or skipped, each per-area rule, the `verify` recipe's boot and
+  drive commands, and the `## Verification` rows: each tool with its version (a new dependency) and
+  each `n/a` reason. **Explicitly flag every
   value pre-filled from a stack default** so it can be corrected.
 - Do NOT treat any pre-filled command as final — they are starting points the human confirms.
 - Deliver it as one PR from the worktree, shaped like any other (`~/.claude/skills/feature-workflow/references/pr-description.md`).

@@ -134,6 +134,16 @@ class TrustedCommentersTests(InstallFixture):
         self.assertTrue(all("/" not in l for l in logins))
 
 
+class EscapeScanLinkTests(InstallFixture):
+    def test_escape_scan_is_linked_onto_path(self):
+        self.install()
+        link = self.home / ".local/bin/escape-scan"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(),
+                         (self.repo / "claude/skills/usage-audit/scripts/escape_scan.py").resolve())
+        self.assertTrue(os.access(link, os.X_OK))
+
+
 class LefthookCheckTests(InstallFixture):
     """With a root lefthook.yml (the public checkout), the installer checks lefthook is there
     and is the repo's pre-push hook, and says so in its final summary when it is not."""

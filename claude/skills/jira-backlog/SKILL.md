@@ -127,6 +127,11 @@ Draft the ticket in the board's own format before creating it. On the developer'
   path if any), then `**Priority reason:** <who notices, and how badly>`.
 - **Type** (Task, Story, Bug), **priority**, **labels** reused from existing tickets, and a
   **parent epic** chosen from the project's open epics.
+- **Escape**: a Bug traced to a merged PR, on a site where `own_site.py` prints `own`, adds
+  `Escaped from: <PR url>` as the Description's last line; once `jira-writer` returns the key,
+  run `escape-scan add --repo-path <checkout> --site <site> --pr <n> --ref <KEY>[ --gate
+  <id>|none-could][ --prod yes|no]` with that PR's checkout, and report a non-zero exit with
+  its stderr line. On a site that prints `ask`, neither.
 
 Epics, labels and, on another board, the shape of two recent tickets in the same project come
 from `jira-reader`. Show the draft and wait for an explicit OK, then hand `jira-writer` the

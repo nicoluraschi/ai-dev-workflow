@@ -50,8 +50,8 @@ It runs no code from outside this repo.
 Then, by hand:
 
 1. **Log in**: `claude` (Keychain) and `codex login`. Neither transfers between machines.
-2. **PATH**: put `~/.local/bin` on it, so `codex-audit`, `gate-log`, `suite-queue`, `ship`,
-   `inflight` and `zed-ruby-test` resolve.
+2. **PATH**: put `~/.local/bin` on it, so `codex-audit`, `gate-log`, `escape-scan`, `suite-queue`,
+   `ship`, `inflight` and `zed-ruby-test` resolve.
 3. **Zed**: see [`docs/zed.md`](docs/zed.md#new-mac).
 4. **Not managed here**: the borrowed skills in `~/.agents/skills` and `~/.claude/plugins`.
 
@@ -69,11 +69,11 @@ Then, by hand:
 | 🤖 **Agents** | `implementer` (Sonnet): phase 4 of `feature-workflow` · `qa` (Opus): black-box verification, only on a yes · `ui-reviewer` (Sonnet): takes screenshots and runs `ui-review`, returns text, so images never enter the main session · `jira-reader` / `jira-writer` (Haiku): every Atlassian call of `jira-backlog`, one line back per ticket or write; the reader holds no write tool, the writer never reads ticket text |
 | 🥊 **Auditor** | Codex CLI, `gpt-5.6-sol`, reasoning `high`, read-only sandbox, invoked only through `codex-audit` |
 | ⌨️ **Commands** | `/qa` (launch QA) · `/land` (squash-merge, clean up branch and worktree; not the built-in `/ship`, which never merges) · `/inflight` (open PRs and worktrees, stale ones marked) · `/config-audit` |
-| 🧩 **Skills** | 19 here (3 of them from upstream) + 5 borrowed ([list](#-skills)) |
-| 🛡️ **Hooks** | 16 scripts ([list](#️-hooks--the-guarantees)) |
+| 🧩 **Skills** | 20 here (3 of them from upstream) + 5 borrowed ([list](#-skills)) |
+| 🛡️ **Hooks** | 18 scripts ([list](#️-hooks--the-guarantees)) |
 | 🔌 **MCP** | `chrome-devtools` tracked here, pinned to an exact version; `atlassian` (used by `jira-reader`/`jira-writer`) and `sentry` configured locally, not tracked |
-| 🛠️ **CLIs on PATH** | `codex-audit` (Codex gates) · `gate-log` (gate scorecard) · `suite-queue` (one pre-push suite at a time per kind, skips already-passed content) · `ship` · `inflight` · `zed-ruby-test` · `zw` (open a worktree in Zed) |
-| 🔐 **Permissions** | A short Bash allowlist: `mkdir`, `ls`, `cd`, `touch`, `grep`, `find`, and the repo's own `npm`/`yarn` `test` and `run` scripts (which run whatever `package.json` says), plus `codex-audit` and `gate-log`; `codex-audit --rerun` always asks |
+| 🛠️ **CLIs on PATH** | `codex-audit` (Codex gates) · `gate-log` (gate scorecard) · `escape-scan` (merged PRs and escapes) · `suite-queue` (one pre-push suite at a time per kind, skips already-passed content) · `ship` · `inflight` · `zed-ruby-test` · `zw` (open a worktree in Zed) |
+| 🔐 **Permissions** | A short Bash allowlist: `mkdir`, `ls`, `cd`, `touch`, `grep`, `find`, and the repo's own `npm`/`yarn` `test` and `run` scripts (which run whatever `package.json` says), plus `codex-audit`, `gate-log` and `escape-scan add` (never `scan`); `codex-audit --rerun` always asks |
 | 📝 **Editor** | Zed, for reading and reviewing only ([below](#-zed--where-i-read-code)) |
 
 
@@ -102,8 +102,8 @@ critique, **d** data/performance design review, **q** independent QA (1 Specify,
 | Lane | When | Steps |
 |---|---|---|
 | 🟢 **Trivial** | one-liner, fix, config, mechanical sweep of a decision I already stated | short plan → go → TDD → `trivial-lane-check` (+ IMPL security audit on a sensitive path) |
-| 🟡 **Light** | new behaviour, no Tier A/B trigger, any size (big → split PRs) | plan with criteria, test cases, security triage → go → TDD → `trivial-lane-check` → IMPL audit → `/code-review medium --max-findings 5` |
-| 🔵 **Tier A/B** | see the tiers below | `feature-workflow`: Specify (+1s threat model, 1b Codex) → Plan (+2s design, 2d data/perf, 2b Codex) → **go** → Implement (`implementer`) → Verify (suite, coverage, `ui-review`, IMPL audits, QA if I say yes) → Review |
+| 🟡 **Light** | new behaviour, no Tier A/B trigger, any size (big → split PRs) | plan with criteria, test cases, security triage → go → TDD → `trivial-lane-check` → `/code-review medium --max-findings 5` → IMPL audit (5s) |
+| 🔵 **Tier A/B** | see the tiers below | `feature-workflow`: Specify (+1s threat model, 1b Codex) → Plan (+2s design, 2d data/perf, 2b Codex) → **go** → Implement (`implementer`) → Verify (suite, coverage, the repo's Verification checks, `verify-change`, `ui-review`, IMPL audits, QA if I say yes) → Review |
 
 | Tier | Triggers | Review |
 |---|---|---|
@@ -128,27 +128,27 @@ Measurements behind these rules: [`docs/design/2026-09-feature-workflow-rational
 |---|---|---|
 | **Workflow** | | |
 | `feature-workflow` | 🔁 Tier A/B | Spec-driven lifecycle with human checkpoints and the Codex gates |
-| `trivial-lane-check` | 🔁 after trivial/light work | Real suite output, coverage on changed lines, `ui-review` for UI, scope check; says "this was never trivial" when needed |
+| `trivial-lane-check` | 🔁 after trivial/light work | Real suite output, coverage on changed lines, the repo's Verification checks for the areas touched, `ui-review` for UI, scope check; says "this was never trivial" when needed |
 | `verify-change` | 🔁 light lane and phase 5, when a criterion is observable | Drives the running app with the repo's own `verify` recipe (at most 3 criteria, local only, UI inside the `ui-reviewer` launch); offers to draft a recipe when a repo has none |
 | `verification-before-completion` | 🔁 before any "done" | Runs the real commands and shows output before a claim (from [obra/superpowers](https://github.com/obra/superpowers), MIT) |
 | **Gates** | | |
 | `security-audit` | 🔁 spec/design · ⛔ auth, session, payment, secrets, routes… | SPEC threat model, DESIGN trust boundaries, IMPL code audit; FULL/NARROW triage; runs in a fresh fork that sees only its args |
-| `data-integrity` | 🔁 design · ⛔ schema, `db/migrate`, model constraint lines | FKs, uniqueness, CHECKs, soft-delete, state machines; at Verify, a clean 2d verdict and an unchanged data model turn it into a CONFORMANCE check that fully reviews only what drifted from the plan |
+| `data-integrity` | 🔁 design (2d) | FKs, uniqueness, CHECKs, soft-delete, state machines; names the deterministic Data check to add when the repo has none |
 | `migration-safety` | ⛔ `db/migrate/` | Locking, backfill, reversibility, independent deploy |
-| `performance-review` | 🔁 Tier B design · 💬 query + loop in a diff | N+1, unbounded queries, indexes, fan-out, caching |
+| `performance-review` | 🔁 Tier B design (2d) | N+1, unbounded queries, indexes, fan-out, caching; names the deterministic Performance check to add when the repo has none |
 | `observability` | 🔁 implementing · 💬 new endpoint/job/service | Logging, Sentry, metrics written alongside the code |
 | **Frontend & QA** | | |
-| `ui-review` | 🔁 any UI diff, before done | Review against the project's look + Web Interface Guidelines, in a real browser |
+| `ui-review` | 🔁 any UI diff, before done | Review against the project's look + Web Interface Guidelines, in a real browser; gate calls get blockers and majors only (trivial lane: a 360/1280 screenshot check, blockers only), my own request the full report |
 | `frontend-iteration` | 🔁 in projects with a copy | Template that becomes a project's design authority |
 | `qa-methodology` | 📎 `qa` agent, Specify | Case derivation, edge-case checklist, evidence rules |
 | **Project layer** | | |
-| `new-project` | 🙋 | Scaffolds `AGENTS.md`, thin `CLAUDE.md`, `docs/`, rules, hooks |
+| `new-project` | 🙋 | Scaffolds `AGENTS.md`, thin `CLAUDE.md`, `docs/`, rules, hooks, and the verification contract: one deterministic check per area (performance, data, migrations, security, robustness, UI, accessibility, supply chain, API compatibility, maintainability, operability), from a per-stack tool catalogue |
 | `adopt-project-layer` | 🙋 repo without `AGENTS.md` | Reconciles an existing repo onto the layer, item by item |
 | `codebase-onboarding` | 🙋 | Writes a mental model of an unfamiliar repo to `docs/` |
 | **Ops and meta** | | |
 | `jira-backlog` | 💬 ticket key in a prompt, PR open, ship · 🔁 "what's next" | Next ticket, start (key in branch, In Progress on the plan's go), PR-link comment, Done on ship, drafts tickets, all through `jira-reader`/`jira-writer`; repos with a `Jira:` line in `AGENTS.md` |
 | `gh-pr-comments-fixer` | 🙋 with a PR link | Addresses PR review comments and commits |
-| `usage-audit` | 🙋 | Token and wall-clock cost from real transcripts, plus the gate scorecard |
+| `usage-audit` | 🙋 | Token and wall-clock cost from real transcripts, plus the gate scorecard, the escape ledger and the delivery scorecard |
 | `skill-creator` | 🙋 | Create, test and package skills (from [anthropics/skills](https://github.com/anthropics/skills), Apache-2.0) |
 | **Ruby** | | |
 | `ruby-version-manager` | 💬 before the first Ruby command | Detects asdf/rbenv/rvm/mise (from [st0012/ruby-skills](https://github.com/st0012/ruby-skills), MIT) |
@@ -157,6 +157,7 @@ Measurements behind these rules: [`docs/design/2026-09-feature-workflow-rational
 | `systematic-debugging` | 🔁 any bug or surprise | Root cause before a fix |
 | `receiving-code-review` | 🔁 triaging review findings | Verify each finding before acting |
 | `frontend-design` | 🔁 greenfield UI | Distinctive UI with no established look |
+| `context7` | 🔁 library or framework docs lookups | Current documentation and code examples through the Context7 API |
 
 
 **Frontend routing:** a repo's own `frontend-iteration` first, `ui-review` for an established
@@ -178,7 +179,7 @@ A `.md` file is context the agent *tries* to follow; a hook is a guarantee. All 
 | `public-text-guard.py` | before Bash, Edit/Write, MCP calls | In a public checkout: scans the text of every `gh` write for private terms and denies forms it cannot resolve; everywhere: denies writes to `~/.config/ai-workflow/` and to a public checkout's git plumbing (git dir config/hooks/info/worktrees, gitfile, guard scripts, `lefthook*`, workflows, `git config` writes) |
 | `gate-state-guard.py` | before Bash, Edit/Write, MCP calls | Denies agent writes to the gate state dir, the scanner pointer, the extra scanner, settings files (`settings.local.json`; `settings.json` when the result holds `hooks`, `disableAllHooks`, `env` or `enabledPlugins`), the files behind the `~/.claude` links, `~/.claude/plugins/`, `~/.claude` and `~/.claude/skills` themselves (and any new skill entry), session transcripts under `~/.claude/projects/` (memory files excepted for Edit/MCP), the global git config (`~/.gitconfig`, `~/.config/git/config`, `git config --global\|--system` writes), and a nested `claude` started without hooks (`--settings`, `--bare`, `HOME=`, `plugin install`, ...); a speed bump against drift, not a boundary |
 | `settings-guard.py` | ConfigChange + Stop | Blocks a project or local settings change holding a risky key and a user change that alters the shipped `hooks`, `env` or `enabledPlugins`; at Stop names risky or unreadable settings files |
-| `audit-guard.py` | after edits, before Bash + Stop | Tracks which audits a change owes; ⛔ on path signals (security-audit at commit/push/PR inside a repo), 💬 on content heuristics. Gate env vars (`CLAUDE_*_SKIP`, state dir) count only from the launch environment, never from a settings file |
+| `audit-guard.py` | after edits, before Bash + Stop | Tracks which audits a change owes; ⛔ on path signals (security-audit at commit/push/PR inside a repo; migration-safety), 💬 on a new endpoint or job (observability). Gate env vars (`CLAUDE_*_SKIP`, state dir) count only from the launch environment, never from a settings file |
 | `gh-pr-create-review-reminder.py` | before Bash | Before a PR opens, checks the tier's review ran |
 | `jira-backlog-reminder.py` | prompt submit + before Bash | In a repo with a `Jira:` line: hands `jira-backlog` a ticket named in a prompt, a `gh pr create` and a `ship` |
 | `qa-agent-confirm.py` | before Agent | Turns every `qa` launch into a permission prompt; denies it when the project's `.claude/agents/` defines its own agent named `qa` (that agent would run without the read-only hook) |
@@ -240,6 +241,7 @@ It holds calibration, artifact locations, doc languages, which gates run, and `c
 | `codex/bin/codex-audit` | `~/.local/bin/` | Single entry point for every Codex gate (+ tests) |
 | `codex/reviewer-contract.md`, `codex/prompts/`, `codex/lib/` | read in place | Severity scale and format, one prompt per gate, profile resolution |
 | `claude/skills/usage-audit/scripts/gate_log.py` | `~/.local/bin/gate-log` | Records each gate run to `~/.claude/gate-log.jsonl` |
+| `claude/skills/usage-audit/scripts/escape_scan.py` | `~/.local/bin/escape-scan` | Records merged PRs and the defects traced to them (escapes) to `~/.claude/delivery-log.jsonl` |
 | `git/bin/suite-queue`, `git/bin/ship`, `git/bin/inflight` | `~/.local/bin/` | Pre-push suite serializer; the scripts behind `/land` and `/inflight` (+ tests) |
 | `git/ignore` | `~/.config/git/ignore` | Global gitignore (`.zed/`, `.ruby-lsp/`, Claude local settings) |
 | `scripts/test-all`, `scripts/install-smoke`, `scripts/check-links` | run in place | Every test suite (found by glob); `install.sh` into a temporary `$HOME` with and without an overlay; relative-link check. CI runs all three |
@@ -325,6 +327,9 @@ are not included. Milestones:
   a one-page overview of the workflow.
 - **2026-11** — security audits run in a fresh fork and are gated on their verdict; the move to
   a public repository with an optional personal overlay.
+- **2026-12** — a per-repo verification contract (deterministic checks) replaces the phase-5
+  data and performance AI reviews; an escape ledger and delivery scorecard in `usage-audit`;
+  `ui-review` reports blockers and majors at every gate.
 
 ---
 

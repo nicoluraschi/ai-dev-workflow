@@ -157,7 +157,7 @@ Bash writes are detected, not blocked, by `uncommitted-on-main.py` (Stop hook).
   agent's own transcript writes, but a row written by an opaque script, and a notice without
   provenance, still count. Inside a git checkout an owed `security-audit` refuses `git commit`,
   `git push` and `gh pr create` (also after `&&`, `;` or `|`) instead of the turn end, where it
-  only reminds; an edit outside any checkout, `data-integrity` and `migration-safety` still block
+  only reminds; an edit outside any checkout, and `migration-safety`, still block
   at Stop. That owed `security-audit` is also kept per checkout (`$STATE/checkouts/`, keyed by
   the checkout root), so a `/clear` does not drop it: the next session's commit from that checkout
   (the payload's `cwd`) is still refused, until an audit after the last edit shows in a transcript

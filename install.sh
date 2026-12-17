@@ -46,6 +46,8 @@ CODEX_BINS=(codex-audit)
 # the usage-audit skill's script (analyze.py imports the same module), so it is not in CODEX_BINS,
 # whose source directory is fixed to codex/bin.
 GATE_LOG_BIN="$SRC/skills/usage-audit/scripts/gate_log.py"
+# escape-scan fills the delivery log the same way and lives beside gate_log.py for the same reason.
+ESCAPE_SCAN_BIN="$SRC/skills/usage-audit/scripts/escape_scan.py"
 
 # Zed is the editor I read and review generated code in — it never writes it.
 # Only the three config files are owned here; Zed's state, caches, extension
@@ -252,12 +254,13 @@ for b in "${CODEX_BINS[@]}"; do
   link_path "$CODEX_SRC/bin/$b" "$LOCAL_BIN/$b"
 done
 link_path "$GATE_LOG_BIN" "$LOCAL_BIN/gate-log"
+link_path "$ESCAPE_SCAN_BIN" "$LOCAL_BIN/escape-scan"
 for b in "${GIT_BINS[@]}"; do
   link_path "$REPO/git/bin/$b" "$LOCAL_BIN/$b"
 done
 case ":$PATH:" in
   *":$LOCAL_BIN:"*) : ;;
-  *) warn "${LOCAL_BIN/#$HOME/~} is not on your PATH — add it so 'codex-audit', 'gate-log', 'zed-ruby-test' and 'suite-queue' resolve" ;;
+  *) warn "${LOCAL_BIN/#$HOME/~} is not on your PATH — add it so 'codex-audit', 'gate-log', 'escape-scan', 'zed-ruby-test' and 'suite-queue' resolve" ;;
 esac
 
 

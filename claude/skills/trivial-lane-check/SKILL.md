@@ -1,6 +1,6 @@
 ---
 name: trivial-lane-check
-description: The verification gate for the two lanes that deliberately bypass feature-workflow — trivial work and light-lane (routine) work. Run it after implementing any change classified as trivial (a fix, a config tweak, a one-liner, a small tweak, a mechanical sweep) or light (a routine feature with no Tier A/B trigger), and before opening its PR or committing. Fires on "quick fix", "small change", "one-liner", "arreglo rápido", "cambio chico", on any trivial-tier classification, and before any commit or PR that did not go through feature-workflow. Runs the suite and shows real output, checks coverage on the changed lines, invokes ui-review for UI diffs, and scope-checks the diff against what was actually asked. It is a gate, not a process — no spec, no task breakdown.
+description: The verification gate for the two lanes that deliberately bypass feature-workflow — trivial work and light-lane (routine) work. Run it after implementing any change classified as trivial (a fix, a config tweak, a one-liner, a small tweak, a mechanical sweep) or light (a routine feature with no Tier A/B trigger), and before opening its PR or committing. Fires on "quick fix", "small change", "one-liner", "arreglo rápido", "cambio chico", on any trivial-tier classification, and before any commit or PR that did not go through feature-workflow. Runs the suite and shows real output, checks coverage on the changed lines, runs the repo's declared Verification checks for the areas touched, invokes ui-review for UI diffs, and scope-checks the diff against what was actually asked. It is a gate, not a process — no spec, no task breakdown.
 ---
 
 # Trivial lane check
@@ -21,7 +21,8 @@ check should cost about a minute. If it starts costing more, the change was prob
 trivial — see *Escalation*.
 
 The light lane (CLAUDE.md *Default loop*) ends here too: routine features with new behaviour
-but no Tier A/B trigger. It runs these four checks plus what *Light lane* below adds.
+but no Tier A/B trigger. It runs these four checks and the Verification checks, plus what
+*Light lane* below adds.
 
 ## What this is not
 
@@ -99,10 +100,22 @@ purely functional — UI regressions are caught here, by measurement, not by eye
 Run `frontend-iteration` first if the project has it, so the review has the design contract.
 The screenshots and checks run inside the `ui-reviewer` agent, as `ui-review` step 1 says;
 relay its findings verbatim. In the light lane, ask it for blockers and majors only (`ui-review`
-step 5); the trivial lane gets the full report. In the light lane, also put the observable UI
+step 5); in the trivial lane, ask for the screenshot check (`ui-review` *Report scope*: 360 and
+1280px, blockers only, no Web Interface Guidelines fetch, subjective pass or proposals) and name
+the changed flow and its steps in the brief, so it is driven — against a local app only
+(`verify-change` *How it runs* step 5); with no local app, ask for screenshots without the drive
+and report the flow as not checked. In the light lane, also put the observable UI
 criteria and their drive steps in this launch's brief (`verify-change` *How it runs*), so they are
 driven here, not in a second browser run — only after `verify-change`'s recipe check and
 local-only checks (*The repo's recipe*, *How it runs* step 5) have passed.
+
+### Verification checks
+After the suite, run the repo's declared checks for the areas the diff touches, as `new-project`'s
+`references/verification-contract.md` *Running the checks at a gate* says: a row that only runs
+tests check 1's full suite already ran is named as covered, not run again. They replace any AI
+review of performance or data on finished code. A failing check is fixed like a red suite (a
+`major` in the record); a missing table or a touched area with no row is a gap, reported in the
+output and the PR's **Review** line, never a block.
 
 ### 4. Scope pass
 Read the diff as a reviewer would and answer one question: **does every changed line trace
@@ -121,10 +134,8 @@ touches auth, permissions, money, personal data, secrets, migrations, routes or 
 integrations. That rule is not this skill's to relax; it is noted here because this lane is
 the only thing carrying it.
 
-### Data, migrations and observability
-Same deal for `data-integrity` and `migration-safety` on any schema or migration change
-(`data-integrity` also on a model's associations, validations, enums, callbacks or constraints), and
-`observability` on a new endpoint or job. These are enforced by `hooks/audit-guard.py`, which is
+### Migrations and observability
+Same deal for `migration-safety` on any migration, and `observability` on a new endpoint or job. These are enforced by `hooks/audit-guard.py`, which is
 session-level rather than workflow-level — skipping `feature-workflow` does not skip them.
 
 ## Escalation — when trivial was the wrong call
@@ -197,10 +208,10 @@ After the four checks, the light lane always runs, in order:
    tests for the files a fix touched. Never start the full suite while a review is running or its
    fixes are pending: a run that predates the last fix is spent. After the last fix, if any fix
    (a `verify-change` fix included) changed code, run the full suite once in the lefthook form `verification-before-completion`
-   names and re-check coverage (checks 1–2), and re-run only the `verify-change` criteria whose
-   code a fix changed.
+   names and re-check coverage (checks 1–2), re-run the Verification checks for the areas a fix
+   touched, and re-run only the `verify-change` criteria whose code a fix changed.
 
-The conditional audits in *Data, migrations and observability* still fire on what the change is —
+The conditional audits in *Migrations and observability* still fire on what the change is —
 a new job or integration in this lane gets `observability`.
 
 No spec, no Codex, no `implementer`, and no triage checkpoint unless the cap leaves a
@@ -220,7 +231,7 @@ gate-log add --gate trivial-check --lane <trivial|light> --tier routine --slug <
 - `trivial-check` is recorded once per run. `--found` counts what checks 1–4 raised (a red suite
   or uncovered logic is `major`; scope leftovers are `minor`), `--accepted` what was fixed before
   the PR. A clean run is recorded with zeros.
-- Add one call per audit you actually ran: `5s` (security-audit), `5-data`, `5-migration`, `5-obs`,
+- Add one call per audit you actually ran: `5s` (security-audit), `5-migration`, `5-obs`,
   `5-ui` (`ui-review`), and in the light lane `5-verify` (`verify-change`, only with a recipe) and `6-review` once, both rounds summed (fix now → `--accepted`, reject →
   `--rejected`, defer → `--deferred`). Triples are `blocker,major,minor`: Critical / 🔴 = blocker, High / 🟠 =
   major, the rest minor — the mapping in `feature-workflow` *Gate scorecard*. For `5-ui` use its
@@ -236,6 +247,7 @@ Trivial lane check — fix(backend): survive the other error URI.parse can raise
   2. Coverage  ✅ 3/3 changed lines covered; new rescue branch has a spec
   3. UI        — no UI files in diff
   4. Scope     ✅ every changed line traces to the request
+  Verification ✅ Security (bundle exec brakeman -q); covered by suite: Robustness (rspec spec/lib); gap: no Operability row
   Security     — no sensitive surface touched
   → ready for PR. /code-review not recommended (4-line diff, single rescue)
 ```

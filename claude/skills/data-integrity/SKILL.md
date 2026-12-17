@@ -1,6 +1,6 @@
 ---
 name: data-integrity
-description: Database integrity review for schema design and the constraints migrations introduce. Trigger automatically when designing a data model or database schema, writing or reviewing migrations, adding or modifying relationships between models, handling deletions or state transitions, or working with financial data, counters, or any field where correctness is critical. Also invoke explicitly with "design this schema", "review this data model", or "will this cause data loss?". Do not skip this for small schema changes — constraint gaps are among the most expensive bugs to fix in production.
+description: Database integrity review for schema design and the constraints migrations introduce. Trigger automatically when designing a data model or database schema, writing or reviewing migrations, adding or modifying relationships between models, handling deletions or state transitions, or working with financial data, counters, or any field where correctness is critical. Also invoke explicitly with "design this schema", "review this data model", or "will this cause data loss?". Do not skip this for small schema changes — constraint gaps are among the most expensive bugs to fix in production. Design time only (feature-workflow gate 2d): finished code is covered by the repo's Verification checks, and this skill names the one to add when it is missing.
 ---
 
 # Data integrity
@@ -13,29 +13,11 @@ Data integrity problems are silent: no exception is raised when a foreign key is
 |---|---|
 | A data model description, ER diagram, or schema design | **DESIGN** |
 | A migration file, schema change, or existing schema to review | **DESIGN** on the schema it produces; the migration's own safety (locking, backfill, reversibility) belongs to `migration-safety` |
-| Built schema at feature-workflow phase 5, with a recorded 2d DESIGN verdict | **CONFORMANCE** first; DESIGN only on what drifted |
 
-## CONFORMANCE — phase 5 after a 2d review
-
-The 2d DESIGN run already reviewed this data model in the plan; re-running the whole checklist on
-the same schema found no major gap in 42 measured phase-5 runs. So compare first.
-
-**Applies only when** the spec's §4 holds the `2d-data:` verdict line with 0 rejected and 0
-deferred (every 2d finding, gap or recommendation, fixed in the plan), and the plan's data model
-has not changed since that verdict (a 2b fold-in or a checkpoint edit counts). Otherwise (light or
-trivial lane, 2d did not run, no `2d-data:` line, a finding rejected or deferred, or a data-model
-edit after 2d) → no CONFORMANCE: run DESIGN in full.
-
-1. Read the approved plan's data model (`<artifacts>/plans/<slug>.md`), the spec's §4, and
-   `git diff <base>` (the base branch against the working tree, with its default context so each
-   changed line shows its table) under migrations, schema files and models.
-2. **Drift** is any table, column, column type or size, null / default / unique / FK / CHECK
-   constraint, FK `ON DELETE` behaviour, index, association, validation, enum or callback in the
-   diff that the plan does not state — or one the plan states that the diff omits or changes.
-3. No drift → print `Data integrity — phase 5: 🟢 matches 2d` and stop.
-4. Drift → name each drift item, then run the DESIGN checklist below on the drifted tables plus
-   every table with an FK to or from them (a soft-delete or cascade change alters their unique
-   indexes and FKs too).
+Design time only. Built schema is not re-reviewed at feature-workflow phase 5 (42 measured
+phase-5 runs found no major gap): the repo's `## Verification` checks for Data and queries (a
+model-vs-schema constraint check, statement and lock timeouts) run on it instead. This skill's
+second job is to make sure such a check exists.
 
 ---
 
@@ -77,7 +59,9 @@ edit after 2d) → no CONFORMANCE: run DESIGN in full.
 - [ ] Valid state transitions are enumerated and enforced — not an open string field
 - [ ] Invalid states cannot be written directly to the DB (CHECK constraint on state column, or DB enum)
 
-**Output budget** (CLAUDE.md): no findings → `Data integrity — <phase>: 🟢 <verdict>`; otherwise failures only, ≤40 words each.
+**Deterministic check to add.** Read the repo's `AGENTS.md` `## Verification` table. When the Data and queries row is missing, or has no command, propose the tool for the repo's stack from `new-project`'s `references/verification-contract.md` catalogue (*A stack not in the catalogue* when it has none): the tool, its current stable version and the command. It is a new dependency: the plan adds it as a task only after the human approves it. A row with a command, `n/a` or `declined` → `none needed`, quoting the row: a declined tool is never proposed again.
+
+**Output budget** (CLAUDE.md): no findings → `Data integrity — DESIGN: 🟢 <verdict>` plus the *Deterministic check to add* line; otherwise failures only, ≤40 words each.
 
 ### Output — DESIGN phase
 
@@ -94,6 +78,9 @@ edit after 2d) → no CONFORMANCE: run DESIGN in full.
 
 ### Recommendations
 - [Non-blocking suggestions]
+
+### Deterministic check to add
+[tool vX.Y — command — catches gaps like rows 1–3; new dependency, needs approval] / none needed: Verification row `<command>`
 
 ### Verdict
 🟢 Schema is sound / 🟠 Add constraints before implementing / 🔴 Redesign needed for [area]

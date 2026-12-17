@@ -234,10 +234,11 @@ by `gate-log` (`scripts/gate_log.py`) and read by `analyze.py` into `.gates`. Sp
 | `ts` | ISO-8601 UTC: when the gate ran (an import takes the ledger's `date:` header) |
 | `repo` | basename of the main checkout, so worktrees collapse |
 | `slug` | spec slug; for the trivial and light lanes, the branch name |
+| `branch` | the checkout's branch when `gate-log add` ran; omitted on a detached HEAD, a branch failing the delivery log's `head_branch` pattern, and records written before it existed. The delivery join's key |
 | `lane` | `workflow` \| `light` \| `trivial` |
 | `tier` | `routine` \| `B` \| `A`; `null` only on `codex`/`import` records (a `codex` record has one when `codex-audit` got `--tier`) |
 | `trigger` | the feature-workflow clause quoted to name a Tier A/B, one line, ≤300 chars. Required on new A/B records, absent on routine and tierless ones; records before it existed lack it |
-| `gate` | `1s 1b 2s 2d-data 2d-perf 2b 5s 5-data 5-migration 5-perf 5-obs 5-ui 5-verify 5q 6-review 6b trivial-check` |
+| `gate` | `1s 1b 2s 2d-data 2d-perf 2b 5s 5-data 5-migration 5-perf 5-obs 5-ui 5-verify 5q 6-review 6b trivial-check` (`5-data`, `5-perf` retired: readable, refused on `add`) |
 | `pr` | delivery-table index; present only when given |
 | `thread` | Codex thread id from the ledger; `codex`/`import` records only. Rounds 1 and 2 share it, a `--rerun` gets a new one |
 | `found`, `accepted` | `{blocker, major, minor}` counts. On Codex records `accepted.minor` is always `null` (minors are batch-triaged), and `accepted.blocker`/`major` are `null` when the ledger has findings but no response table (`responded=0`: a 6b whose triage was not recorded, or a round 2 that never ran). A `claude` record never carries `null` |
@@ -273,3 +274,49 @@ latest in-window record's), `tier` and `trigger` (from the last record *written*
 tier, in or before the window — file order, since a round-2 record keeps round 1's ledger date;
 `null` when none did) and `records` (the unit's in-window records, skips included). `.tier_mix` is `{lane: {tier: units}}`,
 with `unknown` for a `null` tier.
+
+## The delivery log
+
+Not a transcript: `~/.claude/delivery-log.jsonl` (or `$DELIVERY_LOG`, never an option), one JSON
+object per line, appended by `escape-scan` (`scripts/escape_scan.py`) and read by `analyze.py`
+into `.delivery` and `.escapes_by_gate`. The record has one definition,
+`scripts/delivery_log.py`; spec: `docs/design/2026-12-escape-ledger.md` §5. It lives outside every
+repository, is created 0600 and is only appended to. A record holds these fields and no text from
+a PR, a commit or a ticket.
+
+| field | values |
+|---|---|
+| `ts` | ISO-8601 UTC: when the record was written |
+| `kind` | `merged` \| `escape` |
+| `repo` | basename of the main checkout, as in the gate log |
+| `gh_repo` | `owner/name`, the `.per_pr` key's prefix |
+| `pr` | `merged`: the merged PR. `escape`: the PR the defect escaped from |
+| `head_branch`, `merge_sha`, `opened_at`, `merged_at` | `merged` only. A branch failing the pattern, or a fork PR's, is stored as `unknown` |
+| `source` | `escape` only: `revert` \| `trailer` \| `jira-bug` |
+| `ref` | `escape` only: the revert sha, the fixing PR number, or the Jira key |
+| `fixing_pr`, `jira`, `gate`, `prod` | `escape`, optional. `gate` is a gate-log gate id or `none-could`; `prod` is `yes` \| `no`, absent = unknown |
+| `detected_at` | `escape`: the revert's commit time, the fixing PR's merge time, or when `add` ran |
+
+Sources: `escape-scan scan` writes `merged` records, a `revert` for each commit on the fetched
+default branch with a line starting `This reverts commit <40-hex>` that names a PR's merge sha,
+and a `trailer` for each whole line of a merged PR body of this form, at most 10 per PR:
+`Escapes: #<n>[ gate=<id>|none-could][ prod=yes|no][ jira=<KEY>]`
+Trailers, and reverts that came through a PR merged in the window, count only when that PR came
+from the `gh` user or a login in `~/.config/ai-workflow/trusted-commenters`; a revert pushed
+directly to the default branch, or through an older PR, is trusted on push access alone (spec D8,
+accepted residual). `escape-scan add` writes a `jira-bug`, on an own
+Jira site only.
+
+Read rules: a `merged` record is unique by (`gh_repo`, `pr`), the first wins; an `escape` by
+(`gh_repo`, `pr`, `source`, `ref`), the latest `ts` wins. Records then group into defects: by the
+record's Jira key, else the escaped PR's only Jira key, else (`gh_repo`, `pr`). `gate` and `prod`
+come from the group's latest `trailer` or `revert` that carries the field, else its latest
+`jira-bug`. A line that fails these rules is skipped and counted in
+`.drift.delivery_log_unparseable`.
+
+The join: a merged PR takes the lane and tier of the gate-log unit in its `repo` whose `branch`
+(or, for light and trivial records written before `branch` existed, `slug`) equals its
+`head_branch`, using the latest record at or before `merged_at`; no match, or a fork PR, is
+`unknown`. **Same-basename caveat:** `repo` is a basename, so two repositories checked out under
+one directory name merge into one repo's rows. Accepted, not fixed: rename one checkout to keep
+them apart.
