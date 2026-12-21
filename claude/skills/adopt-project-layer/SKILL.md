@@ -169,7 +169,7 @@ that admits it does not know.
 Whatever the repo already runs deterministically — the hooks and CI found in Step 1 — goes into
 the `AGENTS.md` Commands table, its `## Verification` table and the code-review-scope paragraph
 **as it actually is**, not as the reference describes it: an advisory check is written as
-`advisory`, an area nothing covers stays a `TODO` until an approved tool is wired in, or becomes
+`advisory`, an area nothing covers is `gap — <tool>` until an approved tool is wired in, or becomes
 `declined — <date>, <why>` when the human turns the tool down; never a catalogue entry that does
 not run. That paragraph is a claim about this repo; copying the reference's
 version of it into a repo with no SAST is how a review starts trusting checks that never ran.

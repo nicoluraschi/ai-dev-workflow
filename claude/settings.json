@@ -138,6 +138,11 @@
             "type": "command",
             "command": "python3 \"$HOME/.claude/hooks/jira-backlog-reminder.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/hooks/session-name.py\"",
+            "timeout": 10
           }
         ]
       }
@@ -165,6 +170,16 @@
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/hooks/open-pr.py\"",
+            "timeout": 10
+          }
+        ]
+      },
       {
         "matcher": "Edit|Write|NotebookEdit",
         "hooks": [
@@ -269,5 +284,10 @@
       "**Org-specific CLIs**: None configured",
       "**Worktree convention**: work happens in git worktrees at ~/worktrees/<repo>/<branch>, created by the WorktreeCreate hook. A worktree is exactly as trusted as the repository it belongs to, and no more"
     ]
+  },
+  "voiceEnabled": true,
+  "voice": {
+    "enabled": true,
+    "mode": "hold"
   }
 }

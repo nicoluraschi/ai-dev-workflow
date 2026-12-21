@@ -384,6 +384,16 @@ def main():
               r.returncode == 0 and len(lines) == 1
               and json.loads(lines[0]).get("gate") == "5-verify", f"rc={r.returncode} {r.stderr}")
 
+        log = os.path.join(td, "ac1-simplicity.jsonl")
+        r = run_cli(args_with(gate="6-simplicity", lane="light", tier="routine", trigger=False),
+                    repo, log)
+        r2 = run_cli(args_with(gate="6-simplicity"), repo, log)
+        check("1g. 6-simplicity is a valid gate in the light and workflow lanes",
+              r.returncode == 0 and r2.returncode == 0
+              and [(x["gate"], x["lane"]) for x in map(json.loads, read_lines(log))]
+              == [("6-simplicity", "light"), ("6-simplicity", "workflow")],
+              f"rc={r.returncode},{r2.returncode} {r.stderr}")
+
         # Escape ledger AC12: `add` stamps the checkout's branch, when it is a valid one.
         brepo = os.path.join(td, "branchy")
         make_repo(brepo)

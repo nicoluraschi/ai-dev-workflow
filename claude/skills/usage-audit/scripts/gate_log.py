@@ -22,7 +22,8 @@ import sys
 from datetime import datetime, timezone
 
 GATES = ("1s", "1b", "2s", "2d-data", "2d-perf", "2b", "5s", "5-data", "5-migration",
-         "5-perf", "5-obs", "5-ui", "5-verify", "5q", "6-review", "6b", "trivial-check")
+         "5-perf", "5-obs", "5-ui", "5-verify", "5q", "6-review", "6-simplicity", "6b",
+         "trivial-check")
 # Gates that no longer run (phase-5 data and perf reviews, replaced by the repo's Verification
 # checks): `add` refuses them, while their stored records still validate for the scorecard.
 RETIRED_GATES = ("5-data", "5-perf")

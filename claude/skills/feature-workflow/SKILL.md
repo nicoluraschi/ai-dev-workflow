@@ -63,7 +63,8 @@ Critical / BLOCKER / 🔴; `major` = High / MAJOR / 🟠 or a `/code-review` cor
 `minor` = the rest. `--accepted` counts findings fixed or absorbed. Add `--skipped` for a gate that
 was due and not run. A delta re-audit is its own call. Gate ids: `1s` `2s` `5s` (security-audit),
 `2d-data` `2d-perf`, `5-migration` `5-obs` `5-ui` (phase 5 audits), `5-verify`, `5q`,
-`6-review` (`/code-review`). `5-data` and `5-perf` are retired: `gate-log add` refuses them.
+`6-review` (`/code-review`), `6-simplicity` (phase 6). `5-data` and `5-perf` are retired:
+`gate-log add` refuses them.
 
 ## Asking the human — one round per gate, not one question at a time
 
@@ -87,6 +88,7 @@ Approval brief — <slug>, <spec | plan | triage> · Tier <B | A | light> — <w
 1. What & why:   <2 lines: the outcome and who it is for>
 2. Before → after: <3–5 bullets a user or the data would notice>
 3. Decided for you: <per blocking or hard-to-undo decision: chosen · main alternative · why · (you said | assumed)>
+Approach: <plans only, 1–3 lines: where the code goes · how it works · the simpler option considered and why not>
 4. Hard to undo:  <migrations, public contracts, dependencies, data changes; or "nothing">
 5. Out:           <explicitly out of scope>
 6. Your answer:   <numbered decisions only the human can make, or "none">
@@ -102,9 +104,18 @@ Reply: go · change <item> · reject
   (test layout, how a doc is edited, file structure) are decided, not listed; one a reviewer
   needs goes in the PR's **What**. In doubt, list it and ask it in 6, as every assumed
   decision that blocks is.
+- **Approach shows the design**, so the human can judge it before code exists. Write it after
+  asking `references/design-principles.md` of the plan. It names the modules or files that gain
+  the logic, and the simpler option considered; `simplest option taken` is a valid answer. When it
+  adds to a file that already does too much, say so and propose the split as its own PR, never
+  inside this one. A light or Tier A/B plan without this line is incomplete. Not in spec or triage
+  briefs; unnumbered, so the other items keep their numbers.
 - **6 is asked**, in the same round (*Asking the human*); 1b's and 2b's **For the human** items
   join it. Past four questions, the most blocking go in `AskUserQuestion` and the rest as numbered
   questions in the same message.
+- **A touched area with no Verification check** adds its proposal to 6, by *Proposing a missing
+  check in a plan* in `new-project`'s `references/verification-contract.md`; light and Tier A/B
+  plans only.
 - **Re-approval is a delta.** When the human changed the spec or plan and it comes back, the brief
   lists only what changed since the last one they saw, plus 6 and 7.
 - **At triage**, 1–3 become one line on what the change now does; 4 stays when the code added
@@ -220,7 +231,9 @@ second opinions on a stuck decision, outside any gate, are described there too.
   tier if it moved, before planning starts (Tier A: before its approval counts). A move to Tier A
   brings its spec checkpoint back.
 - Stay in plan mode — no edits yet.
-- Produce an implementation plan: files to touch, approach, order of work.
+- Produce an implementation plan: files to touch, approach, order of work. Ask
+  `references/design-principles.md` of the approach before writing it down, and give the plan an
+  **Approach** section: the implementer follows it and 2b attacks it.
 - **If the spec ships across more than one PR, the plan must open with a delivery table.** One
   row per PR: index, branch, the tasks it carries, and its state.
 
@@ -274,8 +287,9 @@ performance: phase 5 runs the repo's deterministic checks instead.
   **DESIGN phase** — hot paths, N+1 shapes, fan-out, cache invalidation. A query problem is
   cheapest to catch here, in the plan, before the code exists.
 - Each ends with its **Deterministic check to add**: when the repo's `## Verification` table has
-  no command for its area, the catalogue tool to adopt. Add it to the plan as a task, listed in
-  the brief's item 4 as a new dependency for the human to approve.
+  no command for its area, the catalogue tool to adopt. Ask it in the brief's item 6, by
+  *Proposing a missing check in a plan* (*Approval brief*), and add the task only on `adopt`. A
+  tool the row says is already approved is a task listed in item 4, not a question.
 - Record whatever either one blocks on in the spec's §4 Decisions before the CHECKPOINT below.
   `data-integrity` also writes its verdict there, recommendations counted:
   `2d-data: <verdict> — <n> accepted, <n> rejected, <n> deferred`.
@@ -403,6 +417,19 @@ question.
      neither gates the other; only the triage below needs both. Read `references/codex-gates.md`
      for the invocation — a multi-PR spec passes `--pr` and `--tasks` from its delivery-table row.
   Record the one-line 6b verdict in §4; anything deferred goes in the PR body's deferred list.
+
+- **Simplicity review, both tiers:** launch the `simplicity-reviewer` agent in parallel with the
+  reviews above. The light lane follows this same rule.
+  - **Brief:** repo path, diff command (`git diff main` if uncommitted), acceptance criteria, and
+    the plan's **Approach** line or section.
+  - **Once per unit**, on the round-1 diff: never relaunch it after fixes. Skip it when the diff has
+    no code (docs or skill text only), and log nothing then.
+  - **Triage** its findings with the others. Accept one only if behaviour, acceptance criteria, error
+    handling, security and accessibility stay the same; the tests must pass after the fix.
+  - A `small` finding you accept joins the round's fix batch. A `separate PR` finding is never fixed
+    here: propose it in the PR's **Deferred** section and count it in `--deferred`.
+  - Log `6-simplicity` once, every finding as `minor`. One that `/code-review` also reported counts
+    once, under `6-review`.
 
 **Always name the level.** A bare `/code-review` silently reuses whatever level was typed last,
 which makes both the depth and the cost unpredictable. Name `--max-findings` too: it is sticky in

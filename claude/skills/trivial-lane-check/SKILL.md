@@ -190,6 +190,8 @@ After the four checks, the light lane always runs, in order:
    /code-review medium --max-findings 5          # routine
    /code-review high --max-findings default      # a redesign unit
    ```
+   In parallel with round 1, launch the `simplicity-reviewer` agent, once, by `feature-workflow`
+   phase 6's *Simplicity review* rule, and triage both together.
    Always name both flags: they are sticky. **Two rounds, then stop:** round 2 re-reviews only
    the hunks a round-1 logic fix changed, and there is no round 3 — fix round 2's accepted
    findings without reviewing them again. A correctness bug you cannot fix with confidence goes
@@ -233,7 +235,7 @@ gate-log add --gate trivial-check --lane <trivial|light> --tier routine --slug <
   the PR. A clean run is recorded with zeros.
 - Add one call per audit you actually ran: `5s` (security-audit), `5-migration`, `5-obs`,
   `5-ui` (`ui-review`), and in the light lane `5-verify` (`verify-change`, only with a recipe) and `6-review` once, both rounds summed (fix now → `--accepted`, reject →
-  `--rejected`, defer → `--deferred`). Triples are `blocker,major,minor`: Critical / 🔴 = blocker, High / 🟠 =
+  `--rejected`, defer → `--deferred`), and `6-simplicity` when that review ran. Triples are `blocker,major,minor`: Critical / 🔴 = blocker, High / 🟠 =
   major, the rest minor — the mapping in `feature-workflow` *Gate scorecard*. For `5-ui` use its
   Severity column, and count `Minors omitted: <n>` in `--found` minor.
 

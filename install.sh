@@ -258,9 +258,10 @@ link_path "$ESCAPE_SCAN_BIN" "$LOCAL_BIN/escape-scan"
 for b in "${GIT_BINS[@]}"; do
   link_path "$REPO/git/bin/$b" "$LOCAL_BIN/$b"
 done
+link_path "$SHELL_SRC/agents" "$LOCAL_BIN/agents"
 case ":$PATH:" in
   *":$LOCAL_BIN:"*) : ;;
-  *) warn "${LOCAL_BIN/#$HOME/~} is not on your PATH — add it so 'codex-audit', 'gate-log', 'escape-scan', 'zed-ruby-test' and 'suite-queue' resolve" ;;
+  *) warn "${LOCAL_BIN/#$HOME/~} is not on your PATH — add it so 'codex-audit', 'gate-log', 'escape-scan', 'zed-ruby-test', 'suite-queue' and 'agents' resolve" ;;
 esac
 
 
@@ -315,22 +316,24 @@ fi
 
 # --- MCP merge -------------------------------------------------------------
 echo
-echo "==> Merging MCP servers into ${CLAUDE_JSON/#$HOME/~}"
+echo "==> Merging MCP servers and the session-list default into ${CLAUDE_JSON/#$HOME/~}"
 if [[ "$HAVE_JQ" -eq 1 ]]; then
   [[ -f "$CLAUDE_JSON" ]] || echo '{}' > "$CLAUDE_JSON"
   tmp="$(mktemp)"
-  # Repo servers merged over any existing ones; all other keys preserved.
+  # Repo servers merged over any existing ones; `claude` alone opens the session list unless
+  # that was already chosen either way; all other keys preserved.
   jq --slurpfile mcp "$REPO/mcp/mcpServers.json" \
-    '.mcpServers = ((.mcpServers // {}) + $mcp[0].mcpServers)' \
+    '.mcpServers = ((.mcpServers // {}) + $mcp[0].mcpServers)
+     | if has("defaultToAgentsView") then . else .defaultToAgentsView = true end' \
     "$CLAUDE_JSON" > "$tmp"
   # Only touch the file if the merge actually changes something (idempotent).
   if jq -e --slurpfile a "$tmp" --slurpfile b "$CLAUDE_JSON" -n '$a[0] == $b[0]' >/dev/null; then
     rm -f "$tmp"
-    info "mcpServers already up to date — no change"
+    info "already up to date — no change"
   else
     cp "$CLAUDE_JSON" "${CLAUDE_JSON}.backup.${TS}"
     mv "$tmp" "$CLAUDE_JSON"
-    ok "merged mcpServers (backup at ${CLAUDE_JSON/#$HOME/~}.backup.${TS})"
+    ok "merged (backup at ${CLAUDE_JSON/#$HOME/~}.backup.${TS})"
   fi
   info "servers now present: $(jq -r '.mcpServers | keys | join(", ")' "$CLAUDE_JSON")"
 else

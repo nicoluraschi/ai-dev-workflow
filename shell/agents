@@ -1,0 +1,7 @@
+#!/bin/sh
+# agents — open the Claude Code session list from anywhere.
+#
+# It opens in ~/Projects, so `@<project>` in the list can start a session in any project there.
+# Arguments go to `claude agents`. Tests: zsh shell/test_agents.zsh
+cd "$HOME/Projects" || exit 1
+exec claude agents "$@"

@@ -235,7 +235,9 @@ session that delegated. Redundancy is counted per context and summed, since each
 Compare against your recorded baseline, not the previous run.
 
 **10. Gate scorecard** (`.gates[]`, read from `~/.claude/gate-log.jsonl` or `--gate-log`). One
-row per gate and lane: `runs` (skips excluded), `skipped`, `runs_with_findings`, `found` and
+row per gate and lane: `runs` (skips excluded), `skipped`, `runs_with_findings`,
+`runs_with_action` (a finding was accepted or deferred; one left to `human` does not count, its
+outcome is not recorded), `found` and
 `accepted` per severity, `untriaged` per severity (findings whose outcome was never recorded — a
 6b whose triage was not recorded with `--response`, and Codex minors are never triaged one by one), `rejected`,
 `deferred`, `human`, `accept_rate` per severity over the triaged findings only (`null` when none
@@ -252,6 +254,8 @@ rejected: a gate whose findings are mostly untriaged has no measured value yet, 
 - **Zero findings is not proof of zero value.** A clean gate may have deterred a bad change, may
   guard a surface that rarely breaks, and a Claude re-audit logs its own clean run. A gate with
   many runs, no findings and real cost is a question for the developer, not a deletion.
+- **`6-simplicity` has a drop rule.** Sum its rows over the lanes. From 40 runs on, when
+  `runs_with_action` is below 1 in 4 of `runs`, propose to the developer removing the review.
 - Check `.drift.gate_log_unparseable` first, and note the log starts when `gate-log` was
   installed (Codex ledgers can be backfilled with `gate-log import-codex <repo>`; Claude gates
   cannot).

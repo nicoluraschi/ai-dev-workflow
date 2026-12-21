@@ -29,7 +29,11 @@ If the worktree, spec or plan is missing, stop and return `BLOCKED` saying what 
 2. Follow the preloaded `test-driven-development` skill. For every task: write the test from its
    criterion, run it alone and read the failure (it must fail for the right reason, not an import
    or syntax error), implement, run it again, refactor. Never write a test and its implementation
-   in the same step. One concern at a time; small diffs; match the surrounding style. Change files
+   in the same step. One concern at a time; small diffs; match the surrounding style. Put the code
+   where the plan's **Approach** says, in the simplest form that passes. Needing a new layer,
+   dependency or shared abstraction that contradicts it is a `GAP`. A small private helper, error
+   class or argument is not a `GAP`. A plan with no Approach: follow the repo's existing structure.
+   Change files
    only with Edit and Write, never through Bash (heredocs, `sed -i`, scripts): the audit hooks see
    only the edit tools. For a new endpoint, job or external integration, invoke `observability` in
    GENERATE mode and write the instrumentation alongside.

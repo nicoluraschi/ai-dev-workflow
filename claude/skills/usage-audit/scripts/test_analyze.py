@@ -1888,7 +1888,7 @@ def main():
         check("40b. a Codex row keeps only the last record per run key, with full metrics",
               by_key.get(("1b", "workflow")) == {
                   "gate": "1b", "lane": "workflow", "runs": 2, "skipped": 0,
-                  "runs_with_findings": 1, "found": tri(m=3, n=1),
+                  "runs_with_findings": 1, "runs_with_action": 1, "found": tri(m=3, n=1),
                   "accepted": tri(m=1, n=None), "untriaged": tri(n=1), "rejected": 1,
                   "deferred": 0, "human": 1,
                   "accept_rate": {"blocker": None, "major": 1 / 3, "minor": None},
@@ -1896,7 +1896,7 @@ def main():
         check("40c. every Claude record counts; skips are counted apart; the old one is out",
               by_key.get(("5s", "workflow")) == {
                   "gate": "5s", "lane": "workflow", "runs": 2, "skipped": 1,
-                  "runs_with_findings": 1, "found": tri(m=2, n=1),
+                  "runs_with_findings": 1, "runs_with_action": 1, "found": tri(m=2, n=1),
                   "accepted": tri(m=1, n=1), "untriaged": tri(), "rejected": 1, "deferred": 0,
                   "human": 0,
                   "accept_rate": {"blocker": None, "major": 0.5, "minor": 1.0},
@@ -1912,6 +1912,21 @@ def main():
         check("40e2. a 5-verify record is reported as its own row, after 5-ui",
               vbad == 0 and [(r["gate"], r["runs"]) for r in vrows] == [("5-ui", 1), ("5-verify", 1)],
               str([(r["gate"], r["runs"]) for r in vrows]))
+        slog = os.path.join(td, "gate-log-simplicity.jsonl")
+        w(slog, [grec(gate="6-simplicity", lane="light", found=tri(n=1), accepted=tri(n=1)),
+                 grec(gate="6b"), grec(gate="6-review", lane="light")])
+        srows, sbad = analyze.gate_scorecard(slog, days=30)
+        check("40e3. a 6-simplicity record is reported as its own row, right after 6-review",
+              sbad == 0 and [r["gate"] for r in srows] == ["6-review", "6-simplicity", "6b"],
+              str([r["gate"] for r in srows]))
+        alog = os.path.join(td, "gate-log-action.jsonl")
+        w(alog, [grec(found=tri(n=2), accepted=tri(n=2)), grec(found=tri(n=1), deferred=1),
+                 grec(found=tri(n=1), rejected=1), grec(),
+                 codex("s9", found=tri(m=1), accepted=tri(b=None, m=None, n=None))])
+        arow = {r["gate"]: r for r in analyze.gate_scorecard(alog, days=30)[0]}
+        check("40e4. runs_with_action counts runs whose findings were accepted or deferred",
+              arow["5s"]["runs"] == 4 and arow["5s"].get("runs_with_action") == 2
+              and arow["1b"].get("runs_with_action") == 0, json.dumps(arow))
         rows_all, _ = analyze.gate_scorecard(glog, days=None)
         five = {(r["gate"], r["lane"]): r for r in rows_all}[("5s", "workflow")]
         check("40f. without --days the old record counts too",

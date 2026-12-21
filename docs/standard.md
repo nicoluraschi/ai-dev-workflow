@@ -42,8 +42,8 @@ the repo *are* the live config and can't quietly diverge from what actually runs
   authority to say *this was never trivial* and move the work to a heavier lane.
 - **Light** — routine work with new behaviour and no Tier A/B trigger, whatever its size: a plan
   in chat, TDD, then `trivial-lane-check` (which includes a live check of the change in the
-  running app, `verify-change`), one `/code-review medium --max-findings 5`, then the IMPL
-  security audit (5s).
+  running app, `verify-change`), `/code-review medium --max-findings 5` beside one
+  simplicity review, then the IMPL security audit (5s).
 - **Tier A / B** — the spec-driven lifecycle, through `feature-workflow`. Size is not a trigger:
   risk is what a change touches, not how many lines it has.
 

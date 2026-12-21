@@ -21,6 +21,7 @@ workflow, and a human who only has to answer, never to remember.
 - [🚀 Quick start](#-quick-start)
 - [🧭 At a glance](#-at-a-glance)
 - [🔁 A piece of work, end to end](#-a-piece-of-work-end-to-end)
+- [🗃️ Several tasks at once](#️-several-tasks-at-once)
 - [🧩 Skills](#-skills)
 - [🛡️ Hooks — the guarantees](#️-hooks--the-guarantees)
 - [🥊 Codex as auditor](#-codex-as-auditor)
@@ -42,8 +43,9 @@ git clone https://github.com/nicoluraschi/ai-dev-workflow ~/ai-dev-workflow && c
 ```
 
 `install.sh` is idempotent: it backs up any existing target to `<target>.backup.<timestamp>`,
-merges only `mcpServers` into `~/.claude.json`, and **warns, never fails**, on a missing
-prerequisite: `claude`, `codex`, `zed`, `node`, `python3` (3.11+), `git`, `jq` (MCP merge only) and the
+changes only two things in `~/.claude.json` (it merges `mcpServers`, and makes `claude` alone open
+the session list unless you already chose), and **warns, never fails**, on a missing
+prerequisite: `claude`, `codex`, `zed`, `node`, `python3` (3.11+), `git`, `jq` (that merge only) and the
 `~/.config/ai-workflow/extra-scanner` pointer.
 It runs no code from outside this repo.
 
@@ -51,7 +53,7 @@ Then, by hand:
 
 1. **Log in**: `claude` (Keychain) and `codex login`. Neither transfers between machines.
 2. **PATH**: put `~/.local/bin` on it, so `codex-audit`, `gate-log`, `escape-scan`, `suite-queue`,
-   `ship`, `inflight` and `zed-ruby-test` resolve.
+   `ship`, `inflight`, `agents` and `zed-ruby-test` resolve.
 3. **Zed**: see [`docs/zed.md`](docs/zed.md#new-mac).
 4. **Not managed here**: the borrowed skills in `~/.agents/skills` and `~/.claude/plugins`.
 
@@ -66,13 +68,13 @@ Then, by hand:
 | What | Details |
 |---|---|
 | 🧠 **Main session** | Claude Code on `opus[1m]`, effort `medium` (`feature-workflow` and `security-audit` pin `high`), auto permission mode, `ruby-lsp` plugin |
-| 🤖 **Agents** | `implementer` (Sonnet): phase 4 of `feature-workflow` · `qa` (Opus): black-box verification, only on a yes · `ui-reviewer` (Sonnet): takes screenshots and runs `ui-review`, returns text, so images never enter the main session · `jira-reader` / `jira-writer` (Haiku): every Atlassian call of `jira-backlog`, one line back per ticket or write; the reader holds no write tool, the writer never reads ticket text |
+| 🤖 **Agents** | `implementer` (Sonnet): phase 4 of `feature-workflow` · `qa` (Opus): black-box verification, only on a yes · `ui-reviewer` (Sonnet): takes screenshots and runs `ui-review`, returns text, so images never enter the main session · `simplicity-reviewer` (Opus): one pass over finished light and Tier A/B code for needless complexity, at most 3 findings · `jira-reader` / `jira-writer` (Haiku): every Atlassian call of `jira-backlog`, one line back per ticket or write; the reader holds no write tool, the writer never reads ticket text |
 | 🥊 **Auditor** | Codex CLI, `gpt-5.6-sol`, reasoning `high`, read-only sandbox, invoked only through `codex-audit` |
 | ⌨️ **Commands** | `/qa` (launch QA) · `/land` (squash-merge, clean up branch and worktree; not the built-in `/ship`, which never merges) · `/inflight` (open PRs and worktrees, stale ones marked) · `/config-audit` |
 | 🧩 **Skills** | 20 here (3 of them from upstream) + 5 borrowed ([list](#-skills)) |
-| 🛡️ **Hooks** | 18 scripts ([list](#️-hooks--the-guarantees)) |
+| 🛡️ **Hooks** | 20 scripts ([list](#️-hooks--the-guarantees)) |
 | 🔌 **MCP** | `chrome-devtools` tracked here, pinned to an exact version; `atlassian` (used by `jira-reader`/`jira-writer`) and `sentry` configured locally, not tracked |
-| 🛠️ **CLIs on PATH** | `codex-audit` (Codex gates) · `gate-log` (gate scorecard) · `escape-scan` (merged PRs and escapes) · `suite-queue` (one pre-push suite at a time per kind, skips already-passed content) · `ship` · `inflight` · `zed-ruby-test` · `zw` (open a worktree in Zed) |
+| 🛠️ **CLIs on PATH** | `codex-audit` (Codex gates) · `gate-log` (gate scorecard) · `escape-scan` (merged PRs and escapes) · `suite-queue` (one pre-push suite at a time per kind, skips already-passed content) · `ship` · `inflight` · `zed-ruby-test` · `zw` (open a worktree in Zed) · `agents` (the session list, from anywhere) |
 | 🔐 **Permissions** | A short Bash allowlist: `mkdir`, `ls`, `cd`, `touch`, `grep`, `find`, and the repo's own `npm`/`yarn` `test` and `run` scripts (which run whatever `package.json` says), plus `codex-audit`, `gate-log` and `escape-scan add` (never `scan`); `codex-audit --rerun` always asks |
 | 📝 **Editor** | Zed, for reading and reviewing only ([below](#-zed--where-i-read-code)) |
 
@@ -84,7 +86,7 @@ project). Each project's facts live in its own `AGENTS.md`, a thin `CLAUDE.md` a
 [`docs/design/2026-10-claude-md-rationale.md`](docs/design/2026-10-claude-md-rationale.md)):
 classify every piece of work out loud · nothing gets implemented before my "go" on a plan · TDD,
 surgical changes, one concern per PR · `security-audit` in every lane, and a Critical stops the work ·
-always a worktree at `~/worktrees/<repo>/<branch>`, one session per worktree, ≤4 at once ·
+always a worktree at `~/worktrees/<repo>/<branch>`, one session per worktree, ≤4 working or waiting on me ·
 search/inventory subagents on Sonnet · ≥85% coverage on changed code · English everywhere · tight
 output budgets (final message ≤150 words, PR body ≤250) · flag every new dependency, never invent
 APIs or paths.
@@ -102,7 +104,7 @@ critique, **d** data/performance design review, **q** independent QA (1 Specify,
 | Lane | When | Steps |
 |---|---|---|
 | 🟢 **Trivial** | one-liner, fix, config, mechanical sweep of a decision I already stated | short plan → go → TDD → `trivial-lane-check` (+ IMPL security audit on a sensitive path) |
-| 🟡 **Light** | new behaviour, no Tier A/B trigger, any size (big → split PRs) | plan with criteria, test cases, security triage → go → TDD → `trivial-lane-check` → `/code-review medium --max-findings 5` → IMPL audit (5s) |
+| 🟡 **Light** | new behaviour, no Tier A/B trigger, any size (big → split PRs) | plan with approach, criteria, test cases, security triage → go → TDD → `trivial-lane-check` → `/code-review medium --max-findings 5` + `simplicity-reviewer` → IMPL audit (5s) |
 | 🔵 **Tier A/B** | see the tiers below | `feature-workflow`: Specify (+1s threat model, 1b Codex) → Plan (+2s design, 2d data/perf, 2b Codex) → **go** → Implement (`implementer`) → Verify (suite, coverage, the repo's Verification checks, `verify-change`, `ui-review`, IMPL audits, QA if I say yes) → Review |
 
 | Tier | Triggers | Review |
@@ -112,10 +114,33 @@ critique, **d** data/performance design review, **q** independent QA (1 Specify,
 | **Tier A** | auth, permissions, money, personal data | `/code-review ultra` (only I can launch it) **+** Codex 6b |
 
 - **Review rounds:** at most two `/code-review` rounds, the second a delta. Related tests run between rounds, the full suite once at the end.
+- **Simplicity review:** `simplicity-reviewer` runs once beside round 1 in the light lane and both tiers, when the diff has code. Large cleanups become a proposed separate PR.
+- **Missing checks:** a light or Tier A/B plan that touches an area with no `## Verification` check proposes the tool for it. I adopt or decline, and the answer is recorded, so a declined one is not proposed again.
 - **Spec size:** ≤1,500 words, or ≤800 for a light spec (no model, API, auth/PII or dependency). Acceptance criteria are never capped.
 - **QA:** recommended at 5q, never the default. It costs ~280–430k tokens and 11–44 minutes a run, and the launch is itself the permission prompt.
 
 Measurements behind these rules: [`docs/design/2026-09-feature-workflow-rationale.md`](docs/design/2026-09-feature-workflow-rationale.md).
+
+---
+
+## 🗃️ Several tasks at once
+
+I work from one list instead of switching terminal tabs: it shows which sessions are working,
+waiting on me or done. `agents` opens it from anywhere, in `~/Projects`, so `@<project>` finds every
+project there. `claude` alone opens it in the current folder.
+
+| I want to | I do |
+|---|---|
+| Start a task | in the list, type `@<project> <what I want>` and `Enter`; it runs in the background, in its own worktree |
+| Start several, or plan them first | ask Claude in any session: it checks for collisions with open work, then opens one session per task |
+| Move an open session into the list | `/bg` inside it |
+| Answer one | `Space` to peek and reply, `Enter` to open it, `←` to go back |
+| Remove a finished one | `Ctrl+X` twice (on a group header, the whole group). It deletes the session's worktree, uncommitted changes included; the conversation stays in `claude --resume` |
+
+- **Whose is it:** each row starts with its project's colour and name. A new project needs one line, `<project> <emoji>`, in `~/.config/ai-workflow/project-colors`; without it, it shows a plain ◽.
+- **Nothing runs ahead:** every session stops at its plan until my "go", given in that session.
+- **When it's ready:** the PR opens in my browser by itself.
+- **Limit:** four sessions working or waiting on me. Idle ones don't count.
 
 ---
 
@@ -181,12 +206,14 @@ A `.md` file is context the agent *tries* to follow; a hook is a guarantee. All 
 | `settings-guard.py` | ConfigChange + Stop | Blocks a project or local settings change holding a risky key and a user change that alters the shipped `hooks`, `env` or `enabledPlugins`; at Stop names risky or unreadable settings files |
 | `audit-guard.py` | after edits, before Bash + Stop | Tracks which audits a change owes; ⛔ on path signals (security-audit at commit/push/PR inside a repo; migration-safety), 💬 on a new endpoint or job (observability). Gate env vars (`CLAUDE_*_SKIP`, state dir) count only from the launch environment, never from a settings file |
 | `gh-pr-create-review-reminder.py` | before Bash | Before a PR opens, checks the tier's review ran |
+| `open-pr.py` | after Bash | Opens a PR just created with `gh pr create` in the default browser; drafts stay closed |
 | `jira-backlog-reminder.py` | prompt submit + before Bash | In a repo with a `Jira:` line: hands `jira-backlog` a ticket named in a prompt, a `gh pr create` and a `ship` |
 | `qa-agent-confirm.py` | before Agent | Turns every `qa` launch into a permission prompt; denies it when the project's `.claude/agents/` defines its own agent named `qa` (that agent would run without the read-only hook) |
 | `qa-agent-readonly.py` | before Bash, inside the `qa` agent only (its frontmatter `hooks:`) | Keeps the `qa` agent read-only |
 | `main-context-images.py` | before Read / screenshot | Denies images in the main session; points to `ui-reviewer` |
 | `session-hygiene.py` | prompt submit | Notice when a session runs 500+ messages or 8h+, or 4+ others are active; never blocks |
 | `ruby-session-reminder.py` | before Bash | Surfaces `ruby-version-manager` before the first Ruby command in a Ruby repo |
+| `session-name.py` | prompt submit | Names each session `<colour> <project> · <title>`, so `claude agents` shows whose it is |
 | `notify.py` | Notification | macOS notification, titled with the worktree, when a session waits on me |
 | `worktree-create.sh` / `worktree-remove.sh` | worktree create/remove | Place worktrees at `~/worktrees/<repo>/<branch>` and clean up |
 
@@ -203,7 +230,7 @@ Wired inside `feature-workflow`:
 | Gate | When | Critiques |
 |---|---|---|
 | **1b** | after Specify, every Tier A/B unit | the spec: edge cases, scope gaps, assumptions |
-| **2b** | after Plan, every Tier A/B unit | the plan: coverage, ordering, blast radius |
+| **2b** | after Plan, every Tier A/B unit | the plan: coverage, ordering, blast radius, design |
 | **6b** | Review, Tier A only | the diff against the spec, conformance only |
 
 - **One door.** Codex only runs through `codex-audit`, which can use nothing but the read-only `audit` profile. Raw `codex exec` isn't allowlisted.
@@ -248,6 +275,7 @@ It holds calibration, artifact locations, doc languages, which gates run, and `c
 | `scripts/privacy-check`, `scripts/pre-push` | run in place | Generic privacy patterns (home paths, emails, Jira hosts, links to other repos) over files, stdin or a commit range; the pre-push guard that adds gitleaks and the private checks (a denylist in `~/.config/ai-workflow/privacy-denylist`, and an extra scanner whose absolute path is the one line of `~/.config/ai-workflow/extra-scanner`, a regular file; missing or malformed fails closed) |
 | `mcp/mcpServers.json` | merged into `~/.claude.json` | User-scoped MCP servers |
 | `zed/`, `shell/zed.zsh` | `~/.config/zed/`, `~/.config/zsh/`, `~/.local/bin/` | Zed config, test runner, `zw` |
+| `shell/agents` | `~/.local/bin/agents` | Opens `claude agents` in `~/Projects`; `install.sh` also makes `claude` alone open that list |
 | `docs/how-i-work-with-ai.md` | — | The one-page overview |
 | `docs/standard.md` | — | The why: principles, failure modes, monthly audit |
 | `docs/hooks.md`, `docs/zed.md` | — | Hook design rationale and Zed setup detail |
@@ -304,6 +332,7 @@ Personal config lives outside the repo tree, in `~/.config/ai-workflow/`:
 | `jira-own-sites` | `jira-backlog` (one host per line) | the skill asks before the first comment on every Jira site |
 | `codex-projects.toml` | the Codex config render in `install.sh` | only `~/Projects` and `~/worktrees` are trusted |
 | `trusted-commenters` | skills that read GitHub text in a public checkout (one login per line) | only the owner's text is acted on; everything else is data |
+| `project-colors` | `session-name.py` (one `<project> <emoji>` per line) | sessions show the project's name after a plain ◽ |
 
 The overlay's installer runs only as a user-owned file that is not group- or world-writable, and
 it fails rather than replace a link that targets this repo.
@@ -329,7 +358,9 @@ are not included. Milestones:
   a public repository with an optional personal overlay.
 - **2026-12** — a per-repo verification contract (deterministic checks) replaces the phase-5
   data and performance AI reviews; an escape ledger and delivery scorecard in `usage-audit`;
-  `ui-review` reports blockers and majors at every gate.
+  `ui-review` reports blockers and majors at every gate; a design checklist in plans, a
+  simplicity review of finished code, and plans that propose the tool for an unchecked area;
+  background sessions run from one list, named by project, and new PRs open in the browser.
 
 ---
 

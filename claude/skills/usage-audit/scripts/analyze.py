@@ -1384,7 +1384,8 @@ def gate_scorecard(log_path, days=None, project=None):
             continue
         row = rows.setdefault((rec["gate"], rec["lane"]), {
             "gate": rec["gate"], "lane": rec["lane"], "runs": 0, "skipped": 0,
-            "runs_with_findings": 0, "found": dict.fromkeys(gate_log.SEVERITIES, 0),
+            "runs_with_findings": 0, "runs_with_action": 0,
+            "found": dict.fromkeys(gate_log.SEVERITIES, 0),
             "accepted": dict.fromkeys(gate_log.SEVERITIES, 0),
             "untriaged": dict.fromkeys(gate_log.SEVERITIES, 0), "rejected": 0, "deferred": 0,
             "human": 0, "wall_s": None, "_acceptance_known": set()})
@@ -1393,6 +1394,7 @@ def gate_scorecard(log_path, days=None, project=None):
             continue
         row["runs"] += 1
         row["runs_with_findings"] += 1 if sum(rec["found"].values()) else 0
+        row["runs_with_action"] += 1 if any(rec["accepted"].values()) or rec["deferred"] else 0
         for sev in gate_log.SEVERITIES:
             row["found"][sev] += rec["found"][sev]
             if rec["accepted"][sev] is None:

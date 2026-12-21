@@ -39,7 +39,11 @@ session behaves differently.
 6. **One small PR per concern**, in its own isolated copy of the repo, so parallel sessions never
    collide.
 
+Several of these run at the same time, in the background. I follow them from one list, marked by
+project, and step in when one needs an answer.
+
 → The lanes and risk tiers: [A piece of work, end to end](../README.md#-a-piece-of-work-end-to-end)
+· Running them in parallel: [Several tasks at once](../README.md#️-several-tasks-at-once)
 · The full agreement: [`claude/CLAUDE.md`](../claude/CLAUDE.md)
 
 ## What's automatic and what's mine

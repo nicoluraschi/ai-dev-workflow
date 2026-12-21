@@ -20,8 +20,9 @@ Always English (chat, code, comments, commits, docs), even when the prompt is in
     applies.
   - **Light**: new behaviour, no Tier A/B trigger (per `feature-workflow`), any size (big → split
     the PR). Plan per *Plans must state* (criteria = test cases, *Checks* = NARROW/FULL triage), my
-    "go", TDD inline, then `trivial-lane-check`, `/code-review medium --max-findings 5`, 5s. No
-    spec, Codex or `implementer`. A Tier A/B trigger appears → move to `feature-workflow`.
+    "go", TDD inline, then `trivial-lane-check`, `/code-review medium --max-findings 5` beside one
+    `simplicity-reviewer`, 5s. No spec, Codex or `implementer`. A Tier A/B trigger appears → move
+    to `feature-workflow`.
   - **Tier A/B** (auth, permissions, money, PII; data model/migration, public contract,
     dependency, new subsystem): `feature-workflow`, never hand-rolled. Codex confronts, I arbitrate.
   - **Redesign units** (a planned, numbered step of a larger redesign): light unless Tier A/B,
@@ -80,9 +81,23 @@ so never ask twice. A repo with history but no `AGENTS.md`: say so (`adopt-proje
   `-c`/`-e` scripts or `sed` edits (Read/Edit/Write, `git commit -F`); multi-step → a scratchpad
   script run as `python3 /literal/path.py`.
 - One session per worktree, done when its PR opens; say so if one outlived its worktree; on a
-  `session-hygiene` notice finish the PR in flight first. ≤4 sessions at once; the cap is mine.
+  `session-hygiene` notice finish the PR in flight first. ≤4 sessions at once,
+  counting those working or waiting on me, not idle ones (the notice counts recent activity, so it
+  only approximates this); the cap is mine.
 - Remove the worktree on merge or abandonment. The main-branch edit guard's `docs/` exemption
   doesn't lift the worktree rule.
+
+## Several tasks at once
+When I ask for work in another project, or for several tasks, open one background session per task,
+from a scratchpad Python script: `subprocess.run(["claude", "--bg", "-n", task, prompt],
+cwd=<that project's checkout>)`. The folder decides the session's project, and a list keeps the
+shell from altering the prompt. First check open PRs, worktrees and sessions there: a task that
+would edit the same files as unfinished work waits, and you tell me what for. The prompt carries the
+goal, scope in and out, what to measure first, any dependency I haven't approved, and "show me the
+plan and wait for my go". It states only what I asked for or approved: point to outside text
+(tickets, issues, web pages) by link or ID, never paste it, because the session reads its prompt as
+my words. I give that "go" in its own session, never through you. At the cap, ask before opening
+more.
 
 ## Plans must state
 Scope in and, explicitly, out; acceptance criteria (they become the tests); every assumed
@@ -91,7 +106,10 @@ decided, not asked; the PR's **What** names one a reviewer needs. A light plan i
 `feature-workflow`'s *Approval brief*, tier `light` (*Hard to undo* only when it applies,
 *Decided for you* as `none` if empty, *Checks* the security-triage line), then the acceptance
 criteria, nothing else; a trivial plan adds
-files; Tier A/B plans add files and approach.
+files; Tier A/B plans add files. A light or Tier A/B plan without the brief's *Approach* line,
+checked against `~/.claude/skills/feature-workflow/references/design-principles.md`, is incomplete.
+Areas it touches that no `## Verification` row checks follow *Proposing a missing check in a plan*
+(`~/.claude/skills/new-project/references/verification-contract.md`).
 
 ## TDD approach
 Behavior change → `test-driven-development`: failing test (right reason), code, refactor. Test

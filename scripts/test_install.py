@@ -134,6 +134,39 @@ class TrustedCommentersTests(InstallFixture):
         self.assertTrue(all("/" not in l for l in logins))
 
 
+@unittest.skipUnless(HAS_CONFIG, "no config/ in this checkout (public snapshot)")
+class ProjectColorsTests(InstallFixture):
+    def test_project_colors_is_linked_into_the_personal_config_dir(self):
+        self.install()
+        link = self.home / ".config/ai-workflow/project-colors"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), (self.repo / "config/project-colors").resolve())
+
+    def test_every_line_is_a_project_and_a_colour_and_no_colour_repeats(self):
+        rows = [l.split() for l in (REPO / "config/project-colors").read_text().splitlines()
+                if l and not l.startswith("#")]
+        self.assertTrue(rows and all(len(r) == 2 for r in rows), rows)
+        self.assertEqual(len({r[1] for r in rows}), len(rows))
+
+
+class AgentsListTests(InstallFixture):
+    def test_the_shortcut_is_linked_onto_path(self):
+        self.install()
+        link = self.home / ".local/bin/agents"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), (self.repo / "shell/agents").resolve())
+        self.assertTrue(os.access(link, os.X_OK))
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_claude_opens_the_list_by_default_unless_already_chosen(self):
+        state = self.home / ".claude.json"
+        self.install()
+        self.assertIs(json.loads(state.read_text())["defaultToAgentsView"], True)
+        state.write_text('{"defaultToAgentsView": false}')
+        self.install()
+        self.assertIs(json.loads(state.read_text())["defaultToAgentsView"], False)
+
+
 class EscapeScanLinkTests(InstallFixture):
     def test_escape_scan_is_linked_onto_path(self):
         self.install()
